@@ -31,7 +31,7 @@ local DEFAULTS = {
 
     -- чтобы вдали бокс не превращался в кружок
     Scaling = {
-        FullSize = 90, -- ширина бокса (px), с которой эффекты в полную силу
+        FullSize = 60, -- ширина бокса (px), с которой эффекты в полную силу
         SimpleBelow = 30, -- уже этой ширины: тонкий цельный бокс без свечения
     },
 
@@ -39,20 +39,20 @@ local DEFAULTS = {
         Enabled = true,
         Style = "Corners", -- "Full" | "Corners"
         Bounds = "Static", -- для персонажей: "Static" | "Dynamic"
-        Color = Color3.fromRGB(110, 200, 255),
+        Color = WHITE,
         Transparency = 0,
         Thickness = 2,
         Rounding = 0.24, -- скругление, доля ширины (0..0.5)
-        CornerLength = 0.34, -- длина уголков, доля ширины (0..0.45)
+        CornerLength = 0.3, -- длина уголков, доля ширины (0..0.45)
 
-        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.45 },
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.2 },
 
         Gradient = {
             Enabled = true,
-            Colors = false, -- false = из основного цвета со сдвигом оттенка
-            HueShift = 0.15,
+            Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
+            HueShift = 0.15, -- для своих цветов (команда, видимость, Color)
             Rotation = 90,
-            Speed = 0, -- градусов в секунду
+            Speed = 90, -- градусов в секунду
         },
 
         Rainbow = { Enabled = false, Speed = 0.2, Saturation = 0.7 },
@@ -61,25 +61,60 @@ local DEFAULTS = {
             Enabled = true,
             Color = false, -- false = цвет бокса
             Size = 6,
-            Transparency = 0.9,
+            Transparency = 0.88,
         },
 
         Fill = {
             Enabled = true,
             Color = false, -- false = цвет бокса
-            Transparency = 0.85, -- без градиента
+            Transparency = 0.8, -- без градиента
             Gradient = {
                 Enabled = true,
-                Colors = false,
-                Transparency = { 1, 0.65 }, -- сверху вниз
+                Colors = { Color3.fromRGB(120, 200, 255), Color3.fromRGB(200, 120, 255) },
+                Transparency = { 1, 0.5 }, -- сверху вниз
                 Rotation = 90,
                 Speed = 0,
             },
         },
     },
 
-    HealthBar = {
+    Skeleton = {
         Enabled = true,
+        Color = false, -- false = цвета бокса
+        Thickness = 2,
+        Transparency = 0,
+        MaxDistance = 600,
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.4 },
+        Gradient = {
+            Enabled = true,
+            Colors = false, -- false = цвета бокса
+            Speed = 0.5, -- перелив в секунду, 0 = неподвижный
+        },
+        Rainbow = { Enabled = false, Speed = 0.2, Saturation = 0.7 },
+        Head = { Enabled = true },
+        Joints = { Enabled = false, Size = 5, Color = false },
+    },
+
+    Highlight = {
+        Enabled = true,
+        FillColor = false, -- false = второй цвет градиента
+        FillTransparency = 0.75,
+        OutlineColor = false, -- false = первый цвет градиента
+        OutlineTransparency = 0,
+        DepthMode = "AlwaysOnTop", -- "AlwaysOnTop" | "Occluded"
+        MaxDistance = 1000,
+        Cycle = { -- цвет плавно переходит по списку
+            Enabled = false,
+            Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
+            Speed = 0.5,
+        },
+        Rainbow = { Enabled = false, Speed = 0.2, Saturation = 0.7 },
+        Pulse = { Enabled = false, Speed = 1, Min = 0.5, Max = 0.95 }, -- прозрачность заливки
+    },
+    HighlightLimit = 100, -- только через ESP.new / esp:Set; ближние в приоритете
+
+    HealthBar = {
+        Enabled = false,
         Width = 3,
         Gap = 4,
         High = Color3.fromRGB(90, 255, 150),
@@ -87,8 +122,8 @@ local DEFAULTS = {
     },
 
     Text = {
-        Name = true,
-        Distance = true,
+        Name = false,
+        Distance = false,
         DistanceFormat = "%d m",
         Font = Enum.Font.GothamMedium,
         Size = 13,
@@ -331,7 +366,10 @@ function Box:Update(rect, settings, color, now)
     if box.Rainbow.Enabled then
         color = Color3.fromHSV((now * box.Rainbow.Speed) % 1, box.Rainbow.Saturation, 1)
     elseif box.Gradient.Enabled then
-        list = box.Gradient.Colors or self:_autoColors(color, box.Gradient.HueShift)
+        list = box.Gradient.Colors
+        if not list or color ~= box.Color then -- цвет команды, видимости и т.п.
+            list = self:_autoColors(color, box.Gradient.HueShift)
+        end
         color = list[1]
         gradient = {
             sequence = self:_cached("stroke", list, colorSequence),
@@ -376,7 +414,9 @@ function Box:Update(rect, settings, color, now)
         local fade = fill.Gradient
         self.fillGradient.Enabled = fade.Enabled
         if fade.Enabled then
-            local colors = fade.Colors or list or self:_autoColors(color, box.Gradient.HueShift)
+            local default = not box.Rainbow.Enabled
+                and (list == box.Gradient.Colors or (not list and color == box.Color))
+            local colors = (default and fade.Colors) or list or self:_autoColors(color, box.Gradient.HueShift)
             self.fill.BackgroundColor3 = WHITE
             self.fill.BackgroundTransparency = 0
             self.fillGradient.Color = self:_cached("fill", colors, colorSequence)
@@ -496,6 +536,316 @@ function Info:Destroy()
     self.holder:Destroy()
 end
 
+---------------------------------------------------------------- skeleton
+
+local function shiftHue2(color, amount)
+    local h, s, v = color:ToHSV()
+    return Color3.fromHSV((h + amount) % 1, s, v)
+end
+
+-- цвета цели: общие для скелета и highlight
+local function palette(settings, color)
+    local box = settings.Box
+    if box.Gradient.Colors and color == box.Color then
+        return box.Gradient.Colors
+    end
+    return { color, shiftHue2(color, box.Gradient.HueShift) }
+end
+
+-- t: 0..1 по списку, дальше идёт туда-обратно
+local function sample(list, t)
+    if #list < 2 then
+        return list[1] or WHITE
+    end
+    t %= 2
+    if t > 1 then
+        t = 2 - t
+    end
+    local position = t * (#list - 1)
+    local index = math.min(math.floor(position) + 1, #list - 1)
+    return list[index]:Lerp(list[index + 1], position - (index - 1))
+end
+
+-- суставы персонажа: R15 и R6
+local function joints(model)
+    local function part(name)
+        return model:FindFirstChild(name)
+    end
+    local function at(object, y) -- y: доля высоты части от центра
+        return object and object.CFrame * Vector3.new(0, object.Size.Y * y, 0)
+    end
+
+    local points, bones = {}, {}
+    local head = part("Head")
+    points.head = head and head.Position
+
+    local upper = part("UpperTorso")
+    if upper then
+        local lower = part("LowerTorso")
+        points.neck = at(upper, 0.5)
+        points.pelvis = lower and lower.Position
+        for _, side in ipairs({ "Left", "Right" }) do
+            points[side .. "Shoulder"] = at(part(side .. "UpperArm"), 0.3)
+            points[side .. "Elbow"] = at(part(side .. "LowerArm"), 0.5)
+            local hand = part(side .. "Hand")
+            points[side .. "Hand"] = hand and hand.Position
+            points[side .. "Hip"] = at(part(side .. "UpperLeg"), 0.4)
+            points[side .. "Knee"] = at(part(side .. "LowerLeg"), 0.5)
+            local foot = part(side .. "Foot")
+            points[side .. "Foot"] = foot and foot.Position
+        end
+    else
+        local torso = part("Torso")
+        points.neck = at(torso, 0.5)
+        points.pelvis = at(torso, -0.5)
+        for _, side in ipairs({ "Left", "Right" }) do
+            local arm, leg = part(side .. " Arm"), part(side .. " Leg")
+            points[side .. "Shoulder"] = at(arm, 0.3)
+            points[side .. "Hand"] = at(arm, -0.5)
+            points[side .. "Hip"] = at(leg, 0.5)
+            points[side .. "Foot"] = at(leg, -0.5)
+        end
+    end
+
+    local function chain(...)
+        local previous = nil
+        for _, name in ipairs({ ... }) do
+            if points[name] then
+                if previous then
+                    table.insert(bones, { previous, name })
+                end
+                previous = name
+            end
+        end
+    end
+    chain("neck", "pelvis")
+    for _, side in ipairs({ "Left", "Right" }) do
+        chain("neck", side .. "Shoulder", side .. "Elbow", side .. "Hand")
+        chain("pelvis", side .. "Hip", side .. "Knee", side .. "Foot")
+    end
+    return points, bones, head
+end
+
+local Skeleton = {}
+Skeleton.__index = Skeleton
+
+local function newDot(parent, zindex)
+    local frame = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BorderSizePixel = 0,
+        ZIndex = zindex,
+        Visible = false,
+        Parent = parent,
+    })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = frame })
+    return frame
+end
+
+local function newLine(parent, zindex)
+    local frame = newDot(parent, zindex)
+    return { frame = frame, gradient = create("UIGradient", { Enabled = false, Parent = frame }) }
+end
+
+local function newRing(parent, zindex)
+    local frame = newDot(parent, zindex)
+    frame.BackgroundTransparency = 1
+    local stroke = create("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = frame })
+    local gradient = create("UIGradient", { Enabled = false, Rotation = 90, Parent = stroke })
+    return { frame = frame, stroke = stroke, gradient = gradient }
+end
+
+function Skeleton.new(parent)
+    local holder = create("Folder", { Name = "Skeleton", Parent = parent })
+    return setmetatable({
+        holder = holder,
+        lines = {},
+        dots = {},
+        ring = newRing(holder, 8),
+        ringBack = newRing(holder, 7),
+    }, Skeleton)
+end
+
+local function drawLine(frame, a, b, thickness)
+    local dx, dy = b.X - a.X, b.Y - a.Y
+    frame.Visible = true
+    frame.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+    -- запас на толщину, чтобы скруглённые концы стыковались
+    frame.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thickness, thickness)
+    frame.Rotation = math.deg(math.atan2(dy, dx))
+end
+
+function Skeleton:Hide()
+    for _, line in ipairs(self.lines) do
+        line.main.frame.Visible = false
+        line.back.frame.Visible = false
+    end
+    for _, dot in ipairs(self.dots) do
+        dot.Visible = false
+    end
+    self.ring.frame.Visible = false
+    self.ringBack.frame.Visible = false
+end
+
+function Skeleton:Update(camera, model, rect, settings, color, now)
+    local options = settings.Skeleton
+    self:Hide()
+
+    local points, bones, head = joints(model)
+    local screen = {}
+    for name, position in pairs(points) do
+        local point = camera:WorldToViewportPoint(position)
+        if point.Z > 0.1 then
+            screen[name] = point
+        end
+    end
+
+    local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
+    local small = rect.w < settings.Scaling.SimpleBelow
+    local thickness = math.max(1, math.floor(options.Thickness * scale + 0.5))
+    local outline = options.Outline
+    local edge = (outline.Enabled and not small) and outline.Thickness or 0
+
+    -- цвет зависит от высоты точки, поэтому градиент единый на всё тело
+    local list
+    if options.Gradient.Enabled then
+        list = options.Gradient.Colors or palette(settings, options.Color or color)
+    end
+    local function colorAt(point)
+        if options.Rainbow.Enabled then
+            return Color3.fromHSV((now * options.Rainbow.Speed) % 1, options.Rainbow.Saturation, 1)
+        elseif list then
+            return sample(list, math.max((point.Y - rect.y) / rect.h, 0) + now * options.Gradient.Speed)
+        end
+        return options.Color or color
+    end
+
+    local headRadius = 0
+    if options.Head.Enabled and head and screen.head then
+        local top = camera:WorldToViewportPoint(head.Position + Vector3.new(0, head.Size.Y / 2, 0))
+        headRadius = math.abs(top.Y - screen.head.Y)
+    end
+
+    local used = 0
+    local function bone(a, b)
+        used += 1
+        local line = self.lines[used]
+        if not line then
+            line = { main = newLine(self.holder, 8), back = newLine(self.holder, 7) }
+            self.lines[used] = line
+        end
+
+        drawLine(line.main.frame, a, b, thickness)
+        line.main.frame.BackgroundTransparency = options.Transparency
+        local first, second = colorAt(a), colorAt(b)
+        local shaded = first ~= second
+        line.main.gradient.Enabled = shaded
+        line.main.frame.BackgroundColor3 = shaded and WHITE or first
+        if shaded then
+            line.main.gradient.Color = ColorSequence.new(first, second)
+        end
+
+        if edge > 0 then
+            drawLine(line.back.frame, a, b, thickness + edge * 2)
+            line.back.frame.BackgroundColor3 = outline.Color
+            line.back.frame.BackgroundTransparency = outline.Transparency
+        end
+    end
+
+    for _, pair in ipairs(bones) do
+        local a, b = screen[pair[1]], screen[pair[2]]
+        if a and b then
+            bone(a, b)
+        end
+    end
+
+    local headSize = math.floor(headRadius * 2)
+    if headSize > thickness * 2 + 2 then
+        local function ring(object, stroke, ringColor, transparency, shade)
+            local inner = headSize - stroke * 2
+            object.frame.Visible = inner > 0
+            object.frame.Position = UDim2.fromOffset(screen.head.X, screen.head.Y)
+            object.frame.Size = UDim2.fromOffset(inner, inner)
+            object.stroke.Thickness = stroke
+            object.stroke.Color = shade and WHITE or ringColor
+            object.stroke.Transparency = transparency
+            object.gradient.Enabled = shade ~= nil
+            if shade then
+                object.gradient.Color = shade
+            end
+        end
+        local above = { X = screen.head.X, Y = screen.head.Y - headRadius }
+        local below = { X = screen.head.X, Y = screen.head.Y + headRadius }
+        ring(self.ring, thickness, colorAt(above), options.Transparency,
+            ColorSequence.new(colorAt(above), colorAt(below)))
+        if edge > 0 then
+            -- обводка кольца с обеих сторон
+            local back = self.ringBack
+            ring(back, thickness + edge * 2, outline.Color, outline.Transparency)
+            local size = headSize + edge * 2 - (thickness + edge * 2) * 2
+            back.frame.Size = UDim2.fromOffset(size, size)
+            back.frame.Visible = size > 0
+        end
+    elseif screen.head and screen.neck then
+        bone(screen.head, screen.neck)
+    end
+
+    local joint = options.Joints
+    if joint.Enabled and not small then
+        local size = math.max(2, math.floor(joint.Size * scale + 0.5))
+        local count = 0
+        for name, point in pairs(screen) do
+            if name ~= "head" then
+                count += 1
+                local dot = self.dots[count]
+                if not dot then
+                    dot = newDot(self.holder, 9)
+                    self.dots[count] = dot
+                end
+                dot.Visible = true
+                dot.Position = UDim2.fromOffset(point.X, point.Y)
+                dot.Size = UDim2.fromOffset(size, size)
+                dot.BackgroundColor3 = joint.Color or colorAt(point)
+            end
+        end
+    end
+end
+
+function Skeleton:Destroy()
+    self.holder:Destroy()
+end
+
+---------------------------------------------------------------- highlight
+
+local function updateHighlight(highlight, model, settings, color, now)
+    local options = settings.Highlight
+    local list = palette(settings, color)
+    local fill = options.FillColor or list[#list]
+    local outline = options.OutlineColor or list[1]
+
+    if options.Rainbow.Enabled then
+        fill = Color3.fromHSV((now * options.Rainbow.Speed) % 1, options.Rainbow.Saturation, 1)
+        outline = fill
+    elseif options.Cycle.Enabled then
+        fill = sample(options.Cycle.Colors, now * options.Cycle.Speed)
+        outline = fill
+    end
+
+    local transparency = options.FillTransparency
+    local pulse = options.Pulse
+    if pulse.Enabled then
+        local wave = (math.sin(now * pulse.Speed * math.pi * 2) + 1) / 2
+        transparency = pulse.Min + (pulse.Max - pulse.Min) * wave
+    end
+
+    highlight.Adornee = model
+    highlight.FillColor = fill
+    highlight.FillTransparency = transparency
+    highlight.OutlineColor = outline
+    highlight.OutlineTransparency = options.OutlineTransparency
+    highlight.DepthMode = Enum.HighlightDepthMode[options.DepthMode]
+    highlight.Enabled = true
+end
+
 ---------------------------------------------------------------- bounds
 
 local function project(camera, cframe, size, acc)
@@ -590,18 +940,31 @@ local function destroyEntry(entry)
     if entry.box then
         entry.box:Destroy()
         entry.info:Destroy()
-        entry.box, entry.info = nil, nil
+        entry.skeleton:Destroy()
+        entry.box, entry.info, entry.skeleton = nil, nil, nil
+    end
+    if entry.highlight then
+        entry.highlight:Destroy()
+        entry.highlight = nil
     end
     if entry.connection then
         entry.connection:Disconnect()
     end
 end
 
-local function hideEntry(entry)
+local function hideOverlay(entry) -- всё, кроме highlight
     if entry.visible then
         entry.visible = false
         entry.box:Hide()
         entry.info:Hide()
+        entry.skeleton:Hide()
+    end
+end
+
+local function hideEntry(entry)
+    hideOverlay(entry)
+    if entry.highlight then
+        entry.highlight.Enabled = false
     end
 end
 
@@ -622,6 +985,20 @@ end
 
 function Group:_rebuild()
     self.Settings = merge(merge(clone(DEFAULTS), self._esp._patch), self._patch)
+
+    -- задан свой Color без Colors: градиент строится из этого цвета
+    local custom, explicit = false, false
+    for _, patch in ipairs({ self._esp._patch, self._patch }) do
+        local box = patch.Box
+        if box then
+            custom = custom or box.Color ~= nil
+            explicit = explicit or (box.Gradient ~= nil and box.Gradient.Colors ~= nil)
+        end
+    end
+    if custom and not explicit then
+        self.Settings.Box.Gradient.Colors = false
+        self.Settings.Box.Fill.Gradient.Colors = false
+    end
 end
 
 function Group:Set(patch)
@@ -726,7 +1103,7 @@ function Group:_color(camera, target, entry, player, model, position)
     return settings.Box.Color
 end
 
-function Group:_draw(camera, target, entry, now)
+function Group:_draw(camera, target, entry, now, wanted)
     local settings = self.Settings
     local player = target:IsA("Player") and target or nil
     local model = target
@@ -750,18 +1127,34 @@ function Group:_draw(camera, target, entry, now)
         return hideEntry(entry)
     end
 
+    local color = self:_color(camera, target, entry, player, model, position)
+
+    -- highlight не зависит от рамки на экране, лимит раздаётся в ESP:_render
+    if settings.Highlight.Enabled and distance <= settings.Highlight.MaxDistance then
+        table.insert(wanted, {
+            entry = entry, model = model, settings = settings, color = color, distance = distance,
+        })
+    elseif entry.highlight then
+        entry.highlight.Enabled = false
+    end
+
     local rect = getRect(camera, model, root, settings.Box.Bounds, cframe, size)
     if not rect then
-        return hideEntry(entry)
+        return hideOverlay(entry)
     end
 
     if not entry.box then -- GUI создаётся только когда цель впервые на экране
         entry.box = Box.new(self._esp._gui)
         entry.info = Info.new(self._esp._gui)
+        entry.skeleton = Skeleton.new(self._esp._gui)
     end
     entry.visible = true
 
-    local color = self:_color(camera, target, entry, player, model, position)
+    if settings.Skeleton.Enabled and humanoid and distance <= settings.Skeleton.MaxDistance then
+        entry.skeleton:Update(camera, model, rect, settings, color, now)
+    else
+        entry.skeleton:Hide()
+    end
     local name = entry.info_.Text
     if type(name) == "function" then
         name = name(target)
@@ -812,6 +1205,7 @@ function ESP.new(settings)
         self._gui.ScreenInsets = Enum.ScreenInsets.None
     end)
 
+    self._highlights = create("Folder", { Name = "EspLibHighlights", Parent = guiParent() })
     self.Players = self:Group()
 
     local function connect(signal, callback)
@@ -865,10 +1259,30 @@ function ESP:_render()
         return
     end
     local now = os.clock()
+    local wanted = {}
     for _, group in ipairs(self._groups) do
         for target, entry in pairs(group._targets) do
-            group:_draw(camera, target, entry, now)
+            group:_draw(camera, target, entry, now, wanted)
         end
+    end
+
+    table.sort(wanted, function(a, b)
+        return a.distance < b.distance
+    end)
+    local limit = self.Players.Settings.HighlightLimit
+    -- сначала освобождаем слоты дальних
+    for i = limit + 1, #wanted do
+        local highlight = wanted[i].entry.highlight
+        if highlight then
+            highlight.Enabled = false
+        end
+    end
+    for i = 1, math.min(limit, #wanted) do
+        local item = wanted[i]
+        if not item.entry.highlight then
+            item.entry.highlight = create("Highlight", { Parent = self._highlights })
+        end
+        updateHighlight(item.entry.highlight, item.model, item.settings, item.color, now)
     end
 end
 
@@ -881,6 +1295,7 @@ function ESP:Destroy()
     end
     table.clear(self._connections)
     table.clear(self._groups)
+    self._highlights:Destroy()
     self._gui:Destroy()
 end
 

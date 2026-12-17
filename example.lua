@@ -1,6 +1,6 @@
 local ESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/Tweety0ff/esp-lib-rbx/main/esp.lua"))()
 
--- игроки подсвечиваются сразу, красивый стиль стоит по умолчанию
+-- боксы, скелеты и highlight для игроков включены по умолчанию
 local esp = ESP.new()
 
 -- всё меняется на лету:
@@ -9,9 +9,14 @@ local esp = ESP.new()
 -- esp:Set({ Box = { Color = Color3.fromRGB(255, 90, 140) } })
 -- esp:Set({ Box = { Glow = { Enabled = false }, Fill = { Enabled = false } } })
 
+-- esp:Set({ Skeleton = { Joints = { Enabled = true }, Thickness = 3 } })
+-- esp:Set({ Highlight = { Pulse = { Enabled = true }, DepthMode = "Occluded" } })
+-- esp:Set({ HealthBar = { Enabled = true }, Text = { Name = true, Distance = true } })
+
 -- объекты в игре (подставьте свои имена):
 -- local chests = esp:Group({
 --     MaxDistance = 500,
+--     Text = { Name = true, Distance = true },
 --     Box = { Style = "Full", Color = Color3.fromRGB(255, 200, 70) },
 -- })
 -- chests:Watch(workspace.Chests, { Text = "Сундук" })

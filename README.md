@@ -35,17 +35,37 @@ local esp = ESP.new()
 | `Enabled` | `true` | |
 | `Style` | `"Corners"` | `"Full"` или `"Corners"` |
 | `Bounds` | `"Static"` | для персонажей: `"Static"` или `"Dynamic"` |
-| `Color`, `Transparency` | голубой, `0` | |
+| `Color`, `Transparency` | белый, `0` | свой `Color` перекрашивает и градиент |
 | `Thickness` | `2` | максимум, вдали тоньше |
 | `Rounding` | `0.24` | скругление, доля ширины |
-| `CornerLength` | `0.34` | длина уголков, `0..0.45` |
+| `CornerLength` | `0.3` | длина уголков, `0..0.45` |
 | `Outline` | вкл | `Color`, `Thickness`, `Transparency` |
 | `Gradient` | вкл | `Colors` (`false` = из `Color`), `HueShift`, `Rotation`, `Speed` |
 | `Rainbow` | выкл | `Speed`, `Saturation` |
 | `Glow` | вкл | `Color`, `Size`, `Transparency` |
 | `Fill` | вкл | `Color`, `Transparency`, `Gradient { Colors, Transparency, Rotation, Speed }` |
 
+## Skeleton
+
+Только для персонажей (R15 и R6).
+
+`Enabled`, `Color`, `Thickness`, `Transparency`, `MaxDistance`,
+`Outline { Enabled, Color, Thickness, Transparency }`, `Gradient { Enabled, Colors, Speed }`,
+`Rainbow { Enabled, Speed, Saturation }`, `Head { Enabled }`, `Joints { Enabled, Size, Color }`
+
+## Highlight
+
+Для персонажей и любых объектов.
+
+`Enabled`, `FillColor`, `FillTransparency`, `OutlineColor`, `OutlineTransparency`,
+`DepthMode` (`"AlwaysOnTop"` / `"Occluded"`), `MaxDistance`, `Cycle { Enabled, Colors, Speed }`,
+`Rainbow { Enabled, Speed, Saturation }`, `Pulse { Enabled, Speed, Min, Max }`
+
+`HighlightLimit` (общая настройка, `100`): сколько ближайших целей получают Highlight.
+
 ## HealthBar
+
+По умолчанию `HealthBar` и подписи выключены.
 
 `Enabled`, `Width`, `Gap`, `High`, `Low`
 
