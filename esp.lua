@@ -1,13 +1,15 @@
 --!nonstrict
 --[[
-    esp-lib-rbx · Boxes
-    ESP на GUI: скругления, уголки, градиенты, свечение, заливка.
-    Все настройки читаются каждый кадр, поэтому меняются на лету.
+    esp-lib-rbx
+    ESP на GUI для игроков и любых объектов: скруглённые боксы, градиенты,
+    свечение, заливка, полоска здоровья, подписи.
+    Настройки меняются на лету через esp:Set / group:Set.
 ]]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local CollectionService = game:GetService("CollectionService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -27,21 +29,28 @@ local DEFAULTS = {
         HiddenColor = Color3.fromRGB(255, 80, 100),
     },
 
+    -- чтобы вдали бокс не превращался в кружок
+    Scaling = {
+        FullSize = 90, -- ширина бокса (px), с которой эффекты в полную силу
+        SimpleBelow = 30, -- уже этой ширины: тонкий цельный бокс без свечения
+    },
+
     Box = {
         Enabled = true,
-        Style = "Full", -- "Full" | "Corners"
-        Bounds = "Static", -- "Static" (стабильный) | "Dynamic" (по частям тела)
-        Color = Color3.fromRGB(255, 255, 255),
+        Style = "Corners", -- "Full" | "Corners"
+        Bounds = "Static", -- для персонажей: "Static" | "Dynamic"
+        Color = Color3.fromRGB(110, 200, 255),
         Transparency = 0,
-        Thickness = 1,
-        CornerRadius = 0, -- 0 = острые углы
-        CornerLength = 0.28, -- доля меньшей стороны, для "Corners" (0..0.5)
+        Thickness = 2,
+        Rounding = 0.24, -- скругление, доля ширины (0..0.5)
+        CornerLength = 0.34, -- длина уголков, доля ширины (0..0.45)
 
-        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.2 },
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.45 },
 
         Gradient = {
-            Enabled = false,
-            Colors = { Color3.fromRGB(120, 200, 255), Color3.fromRGB(200, 120, 255) },
+            Enabled = true,
+            Colors = false, -- false = из основного цвета со сдвигом оттенка
+            HueShift = 0.15,
             Rotation = 90,
             Speed = 0, -- градусов в секунду
         },
@@ -49,47 +58,68 @@ local DEFAULTS = {
         Rainbow = { Enabled = false, Speed = 0.2, Saturation = 0.7 },
 
         Glow = {
-            Enabled = false,
-            Color = nil, -- nil = цвет бокса
+            Enabled = true,
+            Color = false, -- false = цвет бокса
             Size = 6,
-            Transparency = 0.88,
+            Transparency = 0.9,
         },
 
         Fill = {
-            Enabled = false,
-            Color = nil, -- nil = цвет бокса
-            Transparency = 0.8,
+            Enabled = true,
+            Color = false, -- false = цвет бокса
+            Transparency = 0.85, -- без градиента
             Gradient = {
-                Enabled = false,
-                Colors = { Color3.fromRGB(120, 200, 255), Color3.fromRGB(200, 120, 255) },
-                Transparency = { 1, 0.5 }, -- прозрачность от начала к концу
+                Enabled = true,
+                Colors = false,
+                Transparency = { 1, 0.65 }, -- сверху вниз
                 Rotation = 90,
                 Speed = 0,
             },
         },
+    },
+
+    HealthBar = {
+        Enabled = true,
+        Width = 3,
+        Gap = 4,
+        High = Color3.fromRGB(90, 255, 150),
+        Low = Color3.fromRGB(255, 70, 90),
+    },
+
+    Text = {
+        Name = true,
+        Distance = true,
+        DistanceFormat = "%d m",
+        Font = Enum.Font.GothamMedium,
+        Size = 13,
+        Color = WHITE,
+        DistanceColor = Color3.fromRGB(190, 195, 210),
     },
 }
 
 ---------------------------------------------------------------- utils
 
 -- списки (Colors, Transparency) заменяются целиком, словари сливаются
+local function clone(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local out = {}
+    for key, item in pairs(value) do
+        out[key] = clone(item)
+    end
+    return out
+end
+
 local function merge(base, patch)
     for key, value in pairs(patch) do
         if type(value) == "table" and type(base[key]) == "table" and value[1] == nil then
             merge(base[key], value)
         else
-            base[key] = value
+            base[key] = clone(value)
         end
     end
     return base
-end
-
-local function clone(tbl)
-    local out = {}
-    for key, value in pairs(tbl) do
-        out[key] = type(value) == "table" and clone(value) or value
-    end
-    return out
 end
 
 local function create(class, props)
@@ -256,6 +286,20 @@ function Box:_cached(slot, list, build)
     return entry.value
 end
 
+local function shiftHue(color, amount)
+    local h, s, v = color:ToHSV()
+    return Color3.fromHSV((h + amount) % 1, s, v)
+end
+
+-- color и color со сдвигом оттенка; пересчёт только при смене
+function Box:_autoColors(color, shift)
+    if self.autoColor ~= color or self.autoShift ~= shift then
+        self.autoColor, self.autoShift = color, shift
+        self.autoList = { color, shiftHue(color, shift) }
+    end
+    return self.autoList
+end
+
 function Box:Update(rect, settings, color, now)
     local box = settings.Box
     if not box.Enabled then
@@ -263,42 +307,59 @@ function Box:Update(rect, settings, color, now)
         return
     end
 
+    -- всё считается от ширины бокса, поэтому вблизи и вдали пропорции одни
     local shortest = math.min(rect.w, rect.h)
-    local thickness = math.max(1, math.floor(box.Thickness))
-    local radius = math.floor(math.clamp(box.CornerRadius, 0, shortest / 2))
-    local length = math.floor(shortest * math.clamp(box.CornerLength, 0, 0.5))
+    local scaling = settings.Scaling
+    local scale = math.clamp(shortest / scaling.FullSize, 0, 1)
+    local simple = shortest < scaling.SimpleBelow
+    local thickness = math.max(1, math.floor(box.Thickness * scale + 0.5))
+    local corners = box.Style == "Corners" and not simple
+    local length = math.floor(shortest * math.clamp(box.CornerLength, 0, 0.45))
+    local radius = math.floor(shortest * math.clamp(box.Rounding, 0, 0.5))
+    if corners then
+        radius = math.min(radius, math.floor(length * 0.8)) -- оставить прямой хвостик
+    end
     local style = {
         thickness = thickness,
         radius = radius,
-        length = math.max(length, thickness + 1, radius),
-        corners = box.Style == "Corners",
+        length = math.max(length, thickness + 1),
+        corners = corners,
     }
 
     local gradient = nil
+    local list = nil
     if box.Rainbow.Enabled then
         color = Color3.fromHSV((now * box.Rainbow.Speed) % 1, box.Rainbow.Saturation, 1)
     elseif box.Gradient.Enabled then
+        list = box.Gradient.Colors or self:_autoColors(color, box.Gradient.HueShift)
+        color = list[1]
         gradient = {
-            sequence = self:_cached("stroke", box.Gradient.Colors, colorSequence),
+            sequence = self:_cached("stroke", list, colorSequence),
             rotation = (box.Gradient.Rotation + now * box.Gradient.Speed) % 360,
         }
     end
 
     local outline = box.Outline
-    local edge = outline.Enabled and math.max(1, math.floor(outline.Thickness)) or 0
+    local edge = 0
+    if outline.Enabled and not simple then
+        edge = math.max(1, math.floor(outline.Thickness))
+    end
 
     drawLayer(self.main, rect, style, 0, color, box.Transparency, gradient)
 
     if outline.Enabled then
-        drawLayer(self.outline, rect, style, edge, outline.Color, outline.Transparency)
+        -- у мелких боксов обводка остаётся, но бледнее
+        local fade = simple and math.max(outline.Transparency, 0.6) or outline.Transparency
+        drawLayer(self.outline, rect, style, math.max(edge, 1), outline.Color, fade)
     else
         hideLayer(self.outline)
     end
 
     local glow = box.Glow
+    local glowSize = math.floor(glow.Size * scale + 0.5)
     for i, layer in ipairs(self.glow) do
-        if glow.Enabled then
-            local expand = edge + math.max(1, math.floor(glow.Size * i / GLOW_STEPS))
+        if glow.Enabled and not simple and glowSize >= 2 then
+            local expand = edge + math.max(1, math.floor(glowSize * i / GLOW_STEPS))
             local glowGradient = not glow.Color and gradient or nil
             drawLayer(layer, rect, style, expand, glow.Color or color, glow.Transparency, glowGradient, true)
         else
@@ -315,9 +376,10 @@ function Box:Update(rect, settings, color, now)
         local fade = fill.Gradient
         self.fillGradient.Enabled = fade.Enabled
         if fade.Enabled then
+            local colors = fade.Colors or list or self:_autoColors(color, box.Gradient.HueShift)
             self.fill.BackgroundColor3 = WHITE
             self.fill.BackgroundTransparency = 0
-            self.fillGradient.Color = self:_cached("fill", fade.Colors, colorSequence)
+            self.fillGradient.Color = self:_cached("fill", colors, colorSequence)
             self.fillGradient.Transparency = self:_cached("fade", fade.Transparency, numberSequence)
             self.fillGradient.Rotation = (fade.Rotation + now * fade.Speed) % 360
         else
@@ -340,6 +402,100 @@ function Box:Destroy()
     self.holder:Destroy()
 end
 
+---------------------------------------------------------------- health + text
+
+local Info = {}
+Info.__index = Info
+
+local function newText(parent)
+    local label = create("TextLabel", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0),
+        ZIndex = 6,
+        Visible = false,
+        Parent = parent,
+    })
+    create("UIStroke", { Color = BLACK, Thickness = 1, Transparency = 0.35, Parent = label })
+    return label
+end
+
+function Info.new(parent)
+    local holder = create("Folder", { Name = "Info", Parent = parent })
+    local back = create("Frame", {
+        BackgroundColor3 = BLACK,
+        BackgroundTransparency = 0.45,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+        Visible = false,
+        Parent = holder,
+    })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = back })
+    local bar = create("Frame", { BorderSizePixel = 0, ZIndex = 6, Parent = back })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = bar })
+
+    return setmetatable({
+        holder = holder,
+        back = back,
+        bar = bar,
+        name = newText(holder),
+        distance = newText(holder),
+    }, Info)
+end
+
+local function drawText(label, style, text, color, size, x, y)
+    label.Visible = true
+    label.Font = style.Font
+    label.TextSize = size
+    label.TextColor3 = color
+    label.Text = text
+    place(label, x, y, 300, size + 2)
+end
+
+-- health: 0..1 или nil, если у цели нет здоровья
+function Info:Update(rect, settings, health, name, distance)
+    local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
+
+    local bar = settings.HealthBar
+    self.back.Visible = bar.Enabled and health ~= nil and rect.h >= 16
+    if self.back.Visible then
+        local width = math.max(2, math.floor(bar.Width * scale + 0.5))
+        local gap = math.max(2, math.floor(bar.Gap * scale + 0.5))
+        -- плавное убывание
+        self.shown = self.shown and self.shown + (health - self.shown) * 0.15 or health
+        place(self.back, rect.x - gap - width - 1, rect.y - 1, width + 2, rect.h + 2)
+        local filled = math.floor(rect.h * self.shown + 0.5)
+        place(self.bar, 1, 1 + rect.h - filled, width, filled)
+        self.bar.BackgroundColor3 = bar.Low:Lerp(bar.High, self.shown)
+    end
+
+    local text = settings.Text
+    local size = math.floor(math.max(10, text.Size * (0.8 + 0.2 * scale)) + 0.5)
+    local center = rect.x + math.floor(rect.w / 2)
+
+    if text.Name and name then
+        drawText(self.name, text, name, text.Color, size, center, rect.y - size - 6)
+    else
+        self.name.Visible = false
+    end
+    if text.Distance then
+        local value = string.format(text.DistanceFormat, math.floor(distance))
+        drawText(self.distance, text, value, text.DistanceColor, size - 1, center, rect.y + rect.h + 4)
+    else
+        self.distance.Visible = false
+    end
+end
+
+function Info:Hide()
+    self.back.Visible = false
+    self.name.Visible = false
+    self.distance.Visible = false
+end
+
+function Info:Destroy()
+    self.holder:Destroy()
+end
+
 ---------------------------------------------------------------- bounds
 
 local function project(camera, cframe, size, acc)
@@ -359,10 +515,38 @@ local function project(camera, cframe, size, acc)
     return true
 end
 
-local function getRect(camera, model, root, mode)
+-- что подсвечивать: персонаж (есть root) или произвольный объект (cframe + size)
+local function measure(object)
+    if object:IsA("BasePart") then
+        return object.Position, nil, object.CFrame, object.Size
+    end
+    local humanoid = object:FindFirstChildOfClass("Humanoid")
+    local root = object:FindFirstChild("HumanoidRootPart")
+    if humanoid and root then
+        return root.Position, root, nil, nil, humanoid
+    end
+    if object:IsA("Model") then
+        local cframe, size = object:GetBoundingBox()
+        if size.Magnitude > 0 then
+            return cframe.Position, nil, cframe, size
+        end
+        return nil
+    end
+    local part = object:FindFirstChildWhichIsA("BasePart", true)
+    if part then
+        return part.Position, nil, part.CFrame, part.Size
+    end
+    return nil
+end
+
+local function getRect(camera, model, root, mode, cframe, size)
     local acc = { minX = math.huge, minY = math.huge, maxX = -math.huge, maxY = -math.huge }
 
-    if mode == "Dynamic" then
+    if cframe then
+        if not project(camera, cframe, size, acc) then
+            return nil
+        end
+    elseif mode == "Dynamic" then
         -- только прямые части: без аксессуаров и инструментов
         for _, part in ipairs(model:GetChildren()) do
             if part:IsA("BasePart") and part ~= root then
@@ -400,6 +584,198 @@ local function getRect(camera, model, root, mode)
     return { x = x, y = y, w = w, h = h }
 end
 
+---------------------------------------------------------------- group
+
+local function destroyEntry(entry)
+    if entry.box then
+        entry.box:Destroy()
+        entry.info:Destroy()
+        entry.box, entry.info = nil, nil
+    end
+    if entry.connection then
+        entry.connection:Disconnect()
+    end
+end
+
+local function hideEntry(entry)
+    if entry.visible then
+        entry.visible = false
+        entry.box:Hide()
+        entry.info:Hide()
+    end
+end
+
+-- группа = набор целей со своими настройками поверх общих
+local Group = {}
+Group.__index = Group
+
+function Group.new(esp, patch)
+    local group = setmetatable({
+        _esp = esp,
+        _patch = clone(patch or {}),
+        _targets = {},
+        _connections = {},
+    }, Group)
+    group:_rebuild()
+    return group
+end
+
+function Group:_rebuild()
+    self.Settings = merge(merge(clone(DEFAULTS), self._esp._patch), self._patch)
+end
+
+function Group:Set(patch)
+    merge(self._patch, patch)
+    self:_rebuild()
+end
+
+-- target: Player, Model, BasePart, Tool, Folder
+-- info: { Text = "имя" | function(target) -> string, Color = Color3 }
+function Group:Add(target, info)
+    if self._targets[target] then
+        return
+    end
+    local entry = { info_ = info or {} }
+    self._targets[target] = entry
+    if not target:IsA("Player") then
+        entry.connection = target.Destroying:Connect(function()
+            self:Remove(target)
+        end)
+    end
+end
+
+function Group:Remove(target)
+    local entry = self._targets[target]
+    if entry then
+        destroyEntry(entry)
+        self._targets[target] = nil
+    end
+end
+
+local function track(group, existing, added, removed, options)
+    local function try(object)
+        if not options.Filter or options.Filter(object) then
+            group:Add(object, options)
+        end
+    end
+    table.insert(group._connections, added:Connect(try))
+    table.insert(group._connections, removed:Connect(function(object)
+        group:Remove(object)
+    end))
+    for _, object in ipairs(existing) do
+        try(object)
+    end
+end
+
+-- следить за папкой: всё, что появится, подсветится само
+-- options: { Filter = fn(object) -> bool, Descendants = bool, Text, Color }
+function Group:Watch(container, options)
+    options = options or {}
+    if options.Descendants then
+        track(self, container:GetDescendants(), container.DescendantAdded, container.DescendantRemoving, options)
+    else
+        track(self, container:GetChildren(), container.ChildAdded, container.ChildRemoved, options)
+    end
+end
+
+-- то же по тегу CollectionService
+function Group:WatchTag(tag, options)
+    track(
+        self,
+        CollectionService:GetTagged(tag),
+        CollectionService:GetInstanceAddedSignal(tag),
+        CollectionService:GetInstanceRemovedSignal(tag),
+        options or {}
+    )
+end
+
+function Group:Clear()
+    for _, connection in ipairs(self._connections) do
+        connection:Disconnect()
+    end
+    table.clear(self._connections)
+    for _, entry in pairs(self._targets) do
+        destroyEntry(entry)
+    end
+    table.clear(self._targets)
+end
+
+function Group:_color(camera, target, entry, player, model, position)
+    local settings = self.Settings
+    if settings.GetColor then
+        local custom = settings.GetColor(target)
+        if custom then
+            return custom
+        end
+    end
+    if entry.info_.Color then
+        return entry.info_.Color
+    end
+    local check = settings.VisibleCheck
+    if check.Enabled then
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { model, LocalPlayer.Character }
+        local origin = camera.CFrame.Position
+        local hit = Workspace:Raycast(origin, position - origin, params)
+        return hit and check.HiddenColor or check.VisibleColor
+    end
+    if settings.UseTeamColor and player and player.Team then
+        return player.TeamColor.Color
+    end
+    return settings.Box.Color
+end
+
+function Group:_draw(camera, target, entry, now)
+    local settings = self.Settings
+    local player = target:IsA("Player") and target or nil
+    local model = target
+    if player then
+        model = player.Character
+    end
+
+    if not settings.Enabled or not model or not model:IsDescendantOf(Workspace) then
+        return hideEntry(entry)
+    end
+    if player and settings.TeamCheck and player.Team and player.Team == LocalPlayer.Team then
+        return hideEntry(entry)
+    end
+
+    local position, root, cframe, size, humanoid = measure(model)
+    if not position or (humanoid and humanoid.Health <= 0) then
+        return hideEntry(entry)
+    end
+    local distance = (position - camera.CFrame.Position).Magnitude
+    if distance > settings.MaxDistance then
+        return hideEntry(entry)
+    end
+
+    local rect = getRect(camera, model, root, settings.Box.Bounds, cframe, size)
+    if not rect then
+        return hideEntry(entry)
+    end
+
+    if not entry.box then -- GUI создаётся только когда цель впервые на экране
+        entry.box = Box.new(self._esp._gui)
+        entry.info = Info.new(self._esp._gui)
+    end
+    entry.visible = true
+
+    local color = self:_color(camera, target, entry, player, model, position)
+    local name = entry.info_.Text
+    if type(name) == "function" then
+        name = name(target)
+    end
+    name = name or (player and player.DisplayName) or target.Name
+    local health = nil
+    if humanoid and humanoid.MaxHealth > 0 then
+        health = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
+    end
+
+    entry.box:Update(rect, settings, color, now)
+    entry.info:Update(rect, settings, health, name, distance)
+end
+
 ---------------------------------------------------------------- library
 
 local ESP = {}
@@ -411,7 +787,6 @@ local function guiParent()
     end
     local ok, coreGui = pcall(function()
         local service = game:GetService("CoreGui")
-        service:GetFullName()
         Instance.new("Folder", service):Destroy() -- есть ли права на запись
         return service
     end)
@@ -420,8 +795,8 @@ end
 
 function ESP.new(settings)
     local self = setmetatable({
-        Settings = merge(clone(DEFAULTS), settings or {}),
-        _targets = {},
+        _patch = clone(settings or {}),
+        _groups = {},
         _connections = {},
     }, ESP)
 
@@ -437,20 +812,23 @@ function ESP.new(settings)
         self._gui.ScreenInsets = Enum.ScreenInsets.None
     end)
 
+    self.Players = self:Group()
+
     local function connect(signal, callback)
         table.insert(self._connections, signal:Connect(callback))
     end
-
-    for _, player in ipairs(Players:GetPlayers()) do
+    local function addPlayer(player)
         if player ~= LocalPlayer then
-            self:Add(player)
+            self.Players:Add(player)
         end
     end
-    connect(Players.PlayerAdded, function(player)
-        self:Add(player)
-    end)
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        addPlayer(player)
+    end
+    connect(Players.PlayerAdded, addPlayer)
     connect(Players.PlayerRemoving, function(player)
-        self:Remove(player)
+        self.Players:Remove(player)
     end)
     connect(RunService.RenderStepped, function()
         self:_render()
@@ -459,79 +837,26 @@ function ESP.new(settings)
     return self
 end
 
--- target: Player или Model (NPC)
-function ESP:Add(target)
-    if not self._targets[target] then
-        self._targets[target] = Box.new(self._gui)
+function ESP:Group(settings)
+    local group = Group.new(self, settings)
+    table.insert(self._groups, group)
+    return group
+end
+
+-- общие настройки: действуют на все группы, где не переопределены
+function ESP:Set(patch)
+    merge(self._patch, patch)
+    for _, group in ipairs(self._groups) do
+        group:_rebuild()
     end
+end
+
+function ESP:Add(target, info)
+    self.Players:Add(target, info)
 end
 
 function ESP:Remove(target)
-    local box = self._targets[target]
-    if box then
-        box:Destroy()
-        self._targets[target] = nil
-    end
-end
-
--- изменить часть настроек: esp:Set({ Box = { Style = "Corners" } })
-function ESP:Set(patch)
-    merge(self.Settings, patch)
-end
-
-function ESP:_color(camera, target, player, model, root)
-    local settings = self.Settings
-    if settings.GetColor then
-        local custom = settings.GetColor(target)
-        if custom then
-            return custom
-        end
-    end
-    local check = settings.VisibleCheck
-    if check.Enabled then
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { model, LocalPlayer.Character }
-        local origin = camera.CFrame.Position
-        local hit = Workspace:Raycast(origin, root.Position - origin, params)
-        return hit and check.HiddenColor or check.VisibleColor
-    end
-    if settings.UseTeamColor and player and player.Team then
-        return player.TeamColor.Color
-    end
-    return settings.Box.Color
-end
-
-function ESP:_draw(camera, target, box, now)
-    local settings = self.Settings
-    local player = target:IsA("Player") and target or nil
-    local model = target
-    if player then
-        model = player.Character
-    end
-
-    if not settings.Enabled or not model or not model.Parent then
-        return box:Hide()
-    end
-    if player and settings.TeamCheck and player.Team and player.Team == LocalPlayer.Team then
-        return box:Hide()
-    end
-
-    local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-    local humanoid = model:FindFirstChildOfClass("Humanoid")
-    if not root or (humanoid and humanoid.Health <= 0) then
-        return box:Hide()
-    end
-    if (root.Position - camera.CFrame.Position).Magnitude > settings.MaxDistance then
-        return box:Hide()
-    end
-
-    local rect = getRect(camera, model, root, settings.Box.Bounds)
-    if not rect then
-        return box:Hide()
-    end
-
-    box:Update(rect, settings, self:_color(camera, target, player, model, root), now)
+    self.Players:Remove(target)
 end
 
 function ESP:_render()
@@ -540,8 +865,10 @@ function ESP:_render()
         return
     end
     local now = os.clock()
-    for target, box in pairs(self._targets) do
-        self:_draw(camera, target, box, now)
+    for _, group in ipairs(self._groups) do
+        for target, entry in pairs(group._targets) do
+            group:_draw(camera, target, entry, now)
+        end
     end
 end
 
@@ -549,8 +876,11 @@ function ESP:Destroy()
     for _, connection in ipairs(self._connections) do
         connection:Disconnect()
     end
+    for _, group in ipairs(self._groups) do
+        group:Clear()
+    end
     table.clear(self._connections)
-    table.clear(self._targets)
+    table.clear(self._groups)
     self._gui:Destroy()
 end
 

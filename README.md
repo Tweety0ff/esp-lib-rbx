@@ -1,6 +1,6 @@
 # esp-lib-rbx
 
-ESP-библиотека для Roblox. Сейчас: боксы. Пример в `example.lua`.
+ESP-библиотека для Roblox: игроки и любые объекты. Пример в `example.lua`.
 
 ```lua
 local ESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/Tweety0ff/esp-lib-rbx/main/esp.lua"))()
@@ -11,31 +11,46 @@ local esp = ESP.new()
 
 | Метод | Что делает |
 |---|---|
-| `ESP.new(settings?)` | создать, игроки добавляются сами |
-| `esp:Set(patch)` | изменить часть настроек на лету |
-| `esp:Add(target)` / `esp:Remove(target)` | `Player` или `Model` (NPC) |
-| `esp:Destroy()` | убрать всё |
+| `ESP.new(settings?)` | создать, игроки добавляются сами в `esp.Players` |
+| `esp:Set(patch)` | общие настройки на лету |
+| `esp:Group(settings?)` | своя группа со своими настройками |
+| `group:Set(patch)` | настройки группы |
+| `group:Add(target, { Text, Color }?)` / `group:Remove(target)` | `Player`, `Model`, `BasePart`, `Tool` |
+| `group:Watch(container, { Filter, Descendants, Text, Color }?)` | следить за папкой |
+| `group:WatchTag(tag, { Text, Color }?)` | следить за тегом `CollectionService` |
+| `group:Clear()` / `esp:Destroy()` | убрать |
+
+Настройки меняйте только через `Set`.
 
 ## Общие настройки
 
 `Enabled`, `TeamCheck`, `UseTeamColor`, `MaxDistance`, `GetColor(target)`,
-`VisibleCheck { Enabled, VisibleColor, HiddenColor }`
+`VisibleCheck { Enabled, VisibleColor, HiddenColor }`,
+`Scaling { FullSize, SimpleBelow }`
 
 ## Box
 
 | Ключ | По умолчанию | Описание |
 |---|---|---|
 | `Enabled` | `true` | |
-| `Style` | `"Full"` | `"Full"` или `"Corners"` |
-| `Bounds` | `"Static"` | `"Static"` или `"Dynamic"` |
-| `Color`, `Transparency` | белый, `0` | |
-| `Thickness` | `1` | пиксели |
-| `CornerRadius` | `0` | скругление |
-| `CornerLength` | `0.28` | длина уголков, `0..0.5` |
+| `Style` | `"Corners"` | `"Full"` или `"Corners"` |
+| `Bounds` | `"Static"` | для персонажей: `"Static"` или `"Dynamic"` |
+| `Color`, `Transparency` | голубой, `0` | |
+| `Thickness` | `2` | максимум, вдали тоньше |
+| `Rounding` | `0.24` | скругление, доля ширины |
+| `CornerLength` | `0.34` | длина уголков, `0..0.45` |
 | `Outline` | вкл | `Color`, `Thickness`, `Transparency` |
-| `Gradient` | выкл | `Colors`, `Rotation`, `Speed` |
+| `Gradient` | вкл | `Colors` (`false` = из `Color`), `HueShift`, `Rotation`, `Speed` |
 | `Rainbow` | выкл | `Speed`, `Saturation` |
-| `Glow` | выкл | `Color`, `Size`, `Transparency` |
-| `Fill` | выкл | `Color`, `Transparency`, `Gradient { Colors, Transparency, Rotation, Speed }` |
+| `Glow` | вкл | `Color`, `Size`, `Transparency` |
+| `Fill` | вкл | `Color`, `Transparency`, `Gradient { Colors, Transparency, Rotation, Speed }` |
 
-Цвет обводки: `Rainbow`, затем `Gradient`, затем `GetColor`, `VisibleCheck`, `UseTeamColor`, `Color`.
+## HealthBar
+
+`Enabled`, `Width`, `Gap`, `High`, `Low`
+
+## Text
+
+`Name`, `Distance`, `DistanceFormat`, `Font`, `Size`, `Color`, `DistanceColor`
+
+Если скругление в `"Corners"` не растёт, увеличьте и `CornerLength`: радиус не больше 80% длины уголка.

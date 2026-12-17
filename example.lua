@@ -1,24 +1,24 @@
 local ESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/Tweety0ff/esp-lib-rbx/main/esp.lua"))()
 
-local esp = ESP.new({
-    Box = {
-        Style = "Corners",
-        CornerRadius = 8,
-        Thickness = 2,
-        Gradient = {
-            Enabled = true,
-            Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
-            Speed = 90,
-        },
-        Glow = { Enabled = true },
-        Fill = { Enabled = true, Gradient = { Enabled = true } },
-    },
-})
+-- игроки подсвечиваются сразу, красивый стиль стоит по умолчанию
+local esp = ESP.new()
 
 -- всё меняется на лету:
--- esp:Set({ Box = { Style = "Full", CornerRadius = 0 } })
--- esp:Set({ Box = { Gradient = { Enabled = false }, Color = Color3.fromRGB(255, 80, 80) } })
--- esp:Set({ Box = { Rainbow = { Enabled = true } } })
--- esp:Set({ VisibleCheck = { Enabled = true } })
--- esp:Add(workspace.SomeNPC)
+-- esp:Set({ Box = { Rounding = 0.35, CornerLength = 0.4 } })
+-- esp:Set({ Box = { Style = "Full" } })
+-- esp:Set({ Box = { Color = Color3.fromRGB(255, 90, 140) } })
+-- esp:Set({ Box = { Glow = { Enabled = false }, Fill = { Enabled = false } } })
+
+-- объекты в игре (подставьте свои имена):
+-- local chests = esp:Group({
+--     MaxDistance = 500,
+--     Box = { Style = "Full", Color = Color3.fromRGB(255, 200, 70) },
+-- })
+-- chests:Watch(workspace.Chests, { Text = "Сундук" })
+-- chests:Watch(workspace, {
+--     Descendants = true,
+--     Filter = function(object) return object:IsA("Model") and object.Name == "Chest" end,
+-- })
+-- chests:WatchTag("Chest")
+
 -- esp:Destroy()
