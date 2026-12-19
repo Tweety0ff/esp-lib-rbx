@@ -980,12 +980,13 @@ end
 
 ---------------------------------------------------------------- bounds
 
-local function project(camera, cframe, size, acc)
+local function project(camera, cframe, size, acc, offset)
     local half = size / 2
+    offset = offset or Vector3.new(0, 0, 0)
     for x = -1, 1, 2 do
         for y = -1, 1, 2 do
             for z = -1, 1, 2 do
-                local point = camera:WorldToViewportPoint(cframe * (half * Vector3.new(x, y, z)))
+                local point = camera:WorldToViewportPoint(cframe * (offset + half * Vector3.new(x, y, z)))
                 if point.Z <= 0.1 then
                     return false
                 end
@@ -1053,17 +1054,24 @@ local function getRect(camera, model, root, mode, cframe, size)
     end
 
     if acc.minX == math.huge then
-        local center = root.Position
-        local top = camera:WorldToViewportPoint(center + Vector3.new(0, 2.6, 0))
-        local bottom = camera:WorldToViewportPoint(center - Vector3.new(0, 3.1, 0))
-        if top.Z <= 0.1 or bottom.Z <= 0.1 then
+        -- объёмный бокс по повороту персонажа: лёжа и под углом он не схлопывается
+        local center = camera:WorldToViewportPoint(root.Position)
+        if center.Z <= 0.1 then
             return nil
         end
-        local height = math.abs(bottom.Y - top.Y)
-        local width = height * 0.6
-        local middle = (top.X + bottom.X) / 2
-        acc.minX, acc.maxX = middle - width / 2, middle + width / 2
-        acc.minY, acc.maxY = math.min(top.Y, bottom.Y), math.max(top.Y, bottom.Y)
+        if not project(camera, root.CFrame, Vector3.new(3.4, 5.7, 1.8), acc, Vector3.new(0, -0.25, 0)) then
+            return nil
+        end
+        -- минимум: половина размера персонажа лицом к камере, чтобы вид сверху не давал точку
+        local focal = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2))
+        local minW, minH = 3.4 * focal / center.Z * 0.5, 5.7 * focal / center.Z * 0.5
+        local width, height = acc.maxX - acc.minX, acc.maxY - acc.minY
+        if width < minW then
+            acc.minX, acc.maxX = acc.minX - (minW - width) / 2, acc.maxX + (minW - width) / 2
+        end
+        if height < minH then
+            acc.minY, acc.maxY = acc.minY - (minH - height) / 2, acc.maxY + (minH - height) / 2
+        end
     end
 
     local view = camera.ViewportSize
