@@ -130,6 +130,41 @@ local DEFAULTS = {
 
     ShouldShow = nil, -- function(target, model) -> bool  false прячет цель
 
+    -- автоотключение по условию (например, на спавне). По умолчанию выключено.
+    -- Когда Enabled = true, Check вызывается раз в Interval секунд;
+    -- вернул true: всё прячется, false: всё возвращается.
+    AutoHide = {
+        Enabled = false,
+        Interval = 0.1,
+        Check = function()
+            return false
+        end,
+    },
+
+    -- дальние цели обновляются реже: в глаза не бросается, FPS заметно выше
+    Performance = {
+        FarDistance = 250,
+        FarEvery = 3, -- обновлять каждый N-й кадр; 1 = всегда
+    },
+
+    Box3D = {
+        Enabled = false,
+        Color = false, -- false = цвет цели (с градиентом по высоте)
+        Gradient = true,
+        Thickness = 1,
+        Transparency = 0.1,
+        MaxDistance = 300,
+    },
+
+    LookLine = { -- куда смотрит игрок
+        Enabled = false,
+        Length = 10, -- студов
+        Color = false,
+        Thickness = 2,
+        Transparency = 0.1,
+        MaxDistance = 300,
+    },
+
     HealthBar = {
         Enabled = false,
         Width = 3,
@@ -141,6 +176,8 @@ local DEFAULTS = {
     Text = {
         Name = false,
         Distance = false,
+        Tool = false, -- предмет в руке
+        ToolColor = Color3.fromRGB(255, 215, 120),
         DistanceFormat = "%d m",
         Font = Enum.Font.GothamMedium,
         Size = 13,
@@ -535,6 +572,7 @@ function Info.new(parent)
         bar = bar,
         name = newText(holder),
         distance = newText(holder),
+        tool = newText(holder),
     }, Info)
 end
 
@@ -548,7 +586,7 @@ local function drawText(label, style, text, color, size, x, y)
 end
 
 -- health: 0..1 или nil, если у цели нет здоровья
-function Info:Update(rect, settings, health, name, distance)
+function Info:Update(rect, settings, health, name, distance, tool)
     local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
 
     local bar = settings.HealthBar
@@ -573,11 +611,18 @@ function Info:Update(rect, settings, health, name, distance)
     else
         set(self.name, "Visible", false)
     end
+    local below = rect.y + rect.h + 4
     if text.Distance then
         local value = string.format(text.DistanceFormat, math.floor(distance))
-        drawText(self.distance, text, value, text.DistanceColor, size - 1, center, rect.y + rect.h + 4)
+        drawText(self.distance, text, value, text.DistanceColor, size - 1, center, below)
+        below += size + 1
     else
         set(self.distance, "Visible", false)
+    end
+    if text.Tool and tool then
+        drawText(self.tool, text, tool, text.ToolColor, size - 1, center, below)
+    else
+        set(self.tool, "Visible", false)
     end
 end
 
@@ -585,6 +630,7 @@ function Info:Hide()
     set(self.back, "Visible", false)
     set(self.name, "Visible", false)
     set(self.distance, "Visible", false)
+    set(self.tool, "Visible", false)
 end
 
 function Info:Destroy()
@@ -719,11 +765,11 @@ end
 
 local function drawLine(frame, a, b, thickness)
     local dx, dy = b.X - a.X, b.Y - a.Y
-    frame.Visible = true
+    set(frame, "Visible", true)
     move(frame, (a.X + b.X) / 2, (a.Y + b.Y) / 2)
     -- запас на толщину, чтобы скруглённые концы стыковались
     resize(frame, math.sqrt(dx * dx + dy * dy) + thickness, thickness)
-    frame.Rotation = math.deg(math.atan2(dy, dx))
+    set(frame, "Rotation", math.floor(math.deg(math.atan2(dy, dx)) * 4 + 0.5) / 4)
 end
 
 -- поиск частей кешируется; отсутствующие перепроверяются раз в полсекунды
@@ -882,11 +928,11 @@ function Skeleton:Update(camera, model, rect, settings, color, now)
 
     -- прячем только то, что в этом кадре не понадобилось
     for i = used + 1, #self.lines do
-        self.lines[i].main.frame.Visible = false
-        self.lines[i].back.frame.Visible = false
+        set(self.lines[i].main.frame, "Visible", false)
+        set(self.lines[i].back.frame, "Visible", false)
     end
     for i = count + 1, #self.dots do
-        self.dots[i].Visible = false
+        set(self.dots[i], "Visible", false)
     end
     if not ringShown then
         set(self.ring.frame, "Visible", false)
@@ -1087,9 +1133,89 @@ function Extra:Arrow(camera, position, options, color)
     return true
 end
 
+local CUBE = {}
+for a = 0, 7 do
+    for _, bit in ipairs({ 1, 2, 4 }) do
+        if math.floor(a / bit) % 2 == 0 then
+            table.insert(CUBE, { a, a + bit })
+        end
+    end
+end
+
+function Extra:HideCube()
+    if self.cube then
+        for _, line in ipairs(self.cube) do
+            set(line.frame, "Visible", false)
+        end
+    end
+end
+
+-- объёмный бокс вокруг цели
+function Extra:Cube(camera, cframe, size, rect, settings, color)
+    local options = settings.Box3D
+    local points = {}
+    for a = 0, 7 do
+        local corner = Vector3.new(a % 2 * 2 - 1, math.floor(a / 2) % 2 * 2 - 1, math.floor(a / 4) * 2 - 1)
+        local point = camera:WorldToViewportPoint(cframe * (size / 2 * corner))
+        if point.Z <= 0.1 then
+            return self:HideCube()
+        end
+        points[a] = point
+    end
+
+    self.cube = self.cube or {}
+    local base = options.Color or color
+    local list = options.Gradient and palette(settings, base) or nil
+    for i, edge in ipairs(CUBE) do
+        local line = self.cube[i]
+        if not line then
+            line = newLine(self.holder, 4)
+            self.cube[i] = line
+        end
+        local a, b = points[edge[1]], points[edge[2]]
+        drawLine(line.frame, a, b, options.Thickness)
+        set(line.frame, "BackgroundTransparency", options.Transparency)
+        local first, second = base, base
+        if list then
+            first = sample(list, math.clamp((a.Y - rect.y) / rect.h, 0, 1))
+            second = sample(list, math.clamp((b.Y - rect.y) / rect.h, 0, 1))
+        end
+        local shaded = first ~= second
+        set(line.gradient, "Enabled", shaded)
+        set(line.frame, "BackgroundColor3", shaded and WHITE or first)
+        if shaded then
+            set(line.gradient, "Color", ColorSequence.new(first, second))
+        end
+    end
+end
+
+function Extra:Look(camera, head, options, color)
+    local from = camera:WorldToViewportPoint(head.Position)
+    local to = camera:WorldToViewportPoint(head.Position + head.CFrame.LookVector * options.Length)
+    if from.Z <= 0.1 or to.Z <= 0.1 then
+        self.lookShown = false
+        if self.look then
+            set(self.look.frame, "Visible", false)
+        end
+        return
+    end
+    self.look = self.look or newLine(self.holder, 5)
+    drawLine(self.look.frame, from, to, options.Thickness)
+    set(self.look.frame, "BackgroundColor3", options.Color or color)
+    set(self.look.frame, "BackgroundTransparency", options.Transparency)
+end
+
+function Extra:HideLook()
+    if self.look then
+        set(self.look.frame, "Visible", false)
+    end
+end
+
 function Extra:Hide()
     set(self.line, "Visible", false)
     set(self.arrow, "Visible", false)
+    self:HideCube()
+    self:HideLook()
 end
 
 function Extra:Destroy()
@@ -1126,6 +1252,7 @@ local function hideOverlay(entry) -- всё, кроме highlight
 end
 
 local function hideEntry(entry)
+    entry.far, entry.wantedItem = false, nil
     hideOverlay(entry)
     if entry.highlight then
         set(entry.highlight, "Enabled", false)
@@ -1181,7 +1308,7 @@ function Group:Add(target, info)
     if self._targets[target] then
         return
     end
-    local entry = { info_ = info or {} }
+    local entry = { info_ = info or {}, phase = math.random(0, 9) }
     self._targets[target] = entry
     if not target:IsA("Player") then
         entry.connection = target.Destroying:Connect(function()
@@ -1307,14 +1434,17 @@ function Group:_draw(camera, target, entry, now, wanted)
         return hideEntry(entry)
     end
 
+    entry.far = distance > settings.Performance.FarDistance
     local color = self:_color(camera, target, entry, player, model, position, now)
 
     -- highlight не зависит от рамки на экране, лимит раздаётся в ESP:_render
     if settings.Highlight.Enabled and distance <= settings.Highlight.MaxDistance then
-        table.insert(wanted, {
+        entry.wantedItem = {
             entry = entry, model = model, settings = settings, color = color, distance = distance,
-        })
+        }
+        table.insert(wanted, entry.wantedItem)
     elseif entry.highlight then
+        entry.wantedItem = nil
         set(entry.highlight, "Enabled", false)
     end
 
@@ -1344,6 +1474,25 @@ function Group:_draw(camera, target, entry, now, wanted)
         set(entry.extra.line, "Visible", false)
     end
 
+    local cube = settings.Box3D
+    if cube.Enabled and distance <= cube.MaxDistance then
+        local space, extent = cframe, size
+        if root then
+            space, extent = root.CFrame * CFrame.new(0, -0.2, 0), Vector3.new(3.6, 5.6, 2.2)
+        end
+        entry.extra:Cube(camera, space, extent, rect, settings, color)
+    else
+        entry.extra:HideCube()
+    end
+
+    local look = settings.LookLine
+    local head = look.Enabled and humanoid and distance <= look.MaxDistance and model:FindFirstChild("Head")
+    if head then
+        entry.extra:Look(camera, head, look, color)
+    else
+        entry.extra:HideLook()
+    end
+
     if settings.Skeleton.Enabled and humanoid and distance <= settings.Skeleton.MaxDistance then
         entry.skeleton:Update(camera, model, rect, settings, color, now)
     else
@@ -1359,8 +1508,18 @@ function Group:_draw(camera, target, entry, now, wanted)
         health = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
     end
 
+    local tool = nil
+    if settings.Text.Tool and humanoid then
+        if not entry.toolAt or now >= entry.toolAt then
+            entry.toolAt = now + 0.3
+            local held = model:FindFirstChildOfClass("Tool")
+            entry.tool = held and held.Name or false
+        end
+        tool = entry.tool or nil
+    end
+
     entry.box:Update(rect, settings, color, now)
-    entry.info:Update(rect, settings, health, name, distance)
+    entry.info:Update(rect, settings, health, name, distance, tool)
 end
 
 ---------------------------------------------------------------- library
@@ -1459,7 +1618,12 @@ function ESP:IsEnabled()
     return not self._paused
 end
 
--- name: "Box", "Skeleton", "Highlight", "HealthBar", "Tracer", "Arrows"
+-- true, пока сработало условие AutoHide
+function ESP:IsSuppressed()
+    return self._auto == true
+end
+
+-- name: "Box", "Skeleton", "Highlight", "HealthBar", "Tracer", "Arrows", "Box3D", "LookLine"
 function ESP:SetFeature(name, enabled)
     assert(type(DEFAULTS[name]) == "table" and DEFAULTS[name].Enabled ~= nil, "unknown feature")
     self:Set({ [name] = { Enabled = enabled } })
@@ -1480,11 +1644,30 @@ function ESP:_render()
     end
     local now = os.clock()
     local wanted = {}
+    self._frame = (self._frame or 0) + 1
+
+    local auto = self.Players.Settings.AutoHide
+    if auto.Enabled and auto.Check then
+        if not self._autoAt or now >= self._autoAt then
+            self._autoAt = now + math.max(auto.Interval, 0.03)
+            local ok, result = pcall(auto.Check)
+            self._auto = ok and result == true
+        end
+    else
+        self._auto = false
+    end
+
     for _, group in ipairs(self._groups) do
-        local paused = self._paused or group._paused
+        local paused = self._paused or group._paused or self._auto
+        local every = group.Settings.Performance.FarEvery
         for target, entry in pairs(group._targets) do
             if paused then
                 hideEntry(entry)
+            elseif entry.far and every > 1 and (self._frame + entry.phase) % every ~= 0 then
+                -- дальняя цель: оставляем прошлый кадр, но highlight учитываем
+                if entry.wantedItem then
+                    table.insert(wanted, entry.wantedItem)
+                end
             else
                 -- ошибка на одной цели не ломает остальные
                 local ok, message = pcall(group._draw, group, camera, target, entry, now, wanted)

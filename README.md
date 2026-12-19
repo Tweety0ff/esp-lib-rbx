@@ -26,7 +26,7 @@ local esp = ESP.new()
 
 ## Общие настройки
 
-`Enabled`, `ShouldShow(target, model)`, `TeamCheck`, `UseTeamColor`, `MaxDistance`, `GetColor(target)`,
+`Enabled`, `AutoHide { Enabled, Interval, Check }`, `Performance { FarDistance, FarEvery }`, `ShouldShow(target, model)`, `TeamCheck`, `UseTeamColor`, `MaxDistance`, `GetColor(target)`,
 `VisibleCheck { Enabled, VisibleColor, HiddenColor }`,
 `Scaling { FullSize, SimpleBelow }`
 
@@ -64,6 +64,22 @@ local esp = ESP.new()
 `Rainbow { Enabled, Speed, Saturation }`, `Pulse { Enabled, Speed, Min, Max }`
 
 `HighlightLimit` (общая настройка, `100`): сколько ближайших целей получают Highlight.
+
+## Box3D, LookLine, Text.Tool
+
+`Box3D { Enabled, Color, Gradient, Thickness, Transparency, MaxDistance }`,
+`LookLine { Enabled, Length, Color, Thickness, Transparency, MaxDistance }`,
+`Text.Tool` показывает предмет в руке. Всё выключено по умолчанию.
+
+## AutoHide
+
+Редактируемое условие, по умолчанию выключено:
+
+```lua
+esp:Set({ AutoHide = { Enabled = true, Check = function() return false end } })
+```
+`Check` вызывается раз в `Interval` секунд. `true` прячет всё, `false` возвращает.
+`esp:IsSuppressed()` показывает, сработало ли условие.
 
 ## Tracer и Arrows
 

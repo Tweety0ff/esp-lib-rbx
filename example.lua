@@ -8,6 +8,12 @@ local esp = ESP.new()
 -- esp:SetFeature("Skeleton", false)
 -- esp:SetFeature("Highlight", false)
 
+-- отключение по условию (по умолчанию выключено), своё условие в Check:
+-- esp:Set({ AutoHide = { Enabled = true, Check = function() return false end } })
+
+-- ещё функции: esp:SetFeature("Box3D", true), esp:SetFeature("LookLine", true)
+-- esp:Set({ Text = { Tool = true } })
+
 -- временно выключить всё и вернуть:
 -- esp:SetEnabled(false)
 -- esp:SetEnabled(true)
