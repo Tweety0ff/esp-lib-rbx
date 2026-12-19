@@ -65,6 +65,58 @@ local esp = ESP.new()
 
 `HighlightLimit` (общая настройка, `100`): сколько ближайших целей получают Highlight.
 
+## Stats (индикаторы над игроком)
+
+Универсальная замена полоске здоровья: значения HP, патроны, что угодно, значками
+или цифрой, в любом месте вокруг игрока. По умолчанию есть `Health` (выключен).
+
+```lua
+esp:SetStat("Health", true)                                   -- 10 сердечек с половинками
+esp:Set({ Stats = { Health = { Icons = { Mode = "Value", Limit = 11 } } } })  -- 11 сердечек = 11 HP
+esp:Set({ Stats = { Health = { Icons = { Mode = "Single" }, Number = { Enabled = true } } } }) -- ♥ 11
+esp:Set({ Stats = { Ammo = {                                  -- свой индикатор
+    Position = "Right",
+    Value = function(target, model, humanoid)
+        local tool = model:FindFirstChildOfClass("Tool")
+        return tool and tool:GetAttribute("Ammo")
+    end,
+    Max = 30,
+    Icons = { Mode = "Value", Glyph = "▮", Color = Color3.fromRGB(255, 200, 70) },
+    Number = { Enabled = true, Format = "%d/%d" },
+} } })
+```
+
+**Настройки индикатора:** `Enabled`, `Position`, `Order`, `Offset {x, y}`, `MaxDistance`, `Scale`, `MinScale`,
+`MinBoxWidth`, `Smooth`, `Value(target, model, humanoid)`, `Max` (число или функция),
+`ColorByValue { Enabled, Low, High }`, `Icons`, `Number`, `Background`.
+
+- `Icons`: `Mode` (`"Scaled"`, `"Value"`, `"Single"`), `Count`, `Limit`, `ShowEmpty`, `PerRow`, `Size`, `Spacing`,
+  `Half`, `Glyph`, `EmptyGlyph`, `Image`, `HalfImage`, `EmptyImage`, `Color`, `EmptyColor`, `Transparency`,
+  `EmptyTransparency`, `Font`, `Outline`.
+- `Number`: `Enabled`, `Format` (строка или функция), `Side` (`"Right"`, `"Left"`, `"Above"`, `"Below"`),
+  `Size`, `Gap`, `Color`, `Font`, `Outline`.
+- `Background`: `Enabled`, `Color`, `Transparency`, `Padding`, `Rounding`.
+
+**Значки из Minecraft:** задайте `Image`, `HalfImage` и `EmptyImage` (`"rbxassetid://..."`
+или `getcustomasset("heart.png")`). Без картинок используется символ `Glyph`;
+если вместо него квадратик, смените `Font`.
+
+**Позиции:** `Top`, `Bottom`, `Left`, `Right`, `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`, `Center`.
+Несколько индикаторов в одном месте выстраиваются списком по `Order`.
+Свой пресет:
+
+```lua
+esp:Set({ StatPresets = { MyPlace = {
+    Anchor = { 1, 0 },   -- точка на боксе: 0..1 по x и y
+    Pivot = { 0, 1 },    -- какая точка индикатора садится в неё
+    Offset = { 6, -6 },  -- сдвиг в пикселях
+    Stack = "Up",        -- "Up" | "Down" | "Center"
+    Gap = 3,
+} } })
+esp:Set({ Stats = { Health = { Position = "MyPlace" } } })
+```
+Индикатор удаляется так: `esp:Set({ Stats = { Ammo = false } })`.
+
 ## Box3D, LookLine, Text.Tool
 
 `Box3D { Enabled, Color, Gradient, Thickness, Transparency, MaxDistance }`,

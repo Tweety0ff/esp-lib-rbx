@@ -16,6 +16,92 @@ local LocalPlayer = Players.LocalPlayer
 local WHITE = Color3.new(1, 1, 1)
 local BLACK = Color3.new(0, 0, 0)
 
+-- шаблон любого индикатора: недостающее в Stats.<имя> берётся отсюда
+local STAT_TEMPLATE = {
+    Enabled = true,
+    Position = "Top", -- имя пресета из StatPresets
+    Order = 0, -- порядок среди индикаторов в одном пресете
+    Offset = { 0, 0 }, -- сдвиг в пикселях
+    MaxDistance = 150,
+    Scale = true, -- уменьшать вдали
+    MinScale = 0.6,
+    MinBoxWidth = 0, -- не показывать, если бокс уже (px)
+    Smooth = 0, -- плавность заполнения, 0.15 = мягко, 0 = сразу
+
+    -- function(target, model, humanoid) -> число | nil (nil прячет индикатор)
+    Value = function()
+        return nil
+    end,
+    Max = function() -- число или function(target, model, humanoid)
+        return nil
+    end,
+
+    ColorByValue = {
+        Enabled = false,
+        Low = Color3.fromRGB(255, 70, 90),
+        High = Color3.fromRGB(90, 255, 150),
+    },
+
+    Icons = {
+        Enabled = true,
+        Mode = "Scaled", -- "Scaled": Count значков = весь максимум
+        --                  "Value":  один значок на единицу значения
+        --                  "Single": один значок (+ число рядом)
+        Count = 10, -- для Scaled
+        Limit = 20, -- максимум значков для Value
+        ShowEmpty = true, -- Value: показывать пустые до максимума
+        PerRow = 10, -- значков в ряду
+        Size = 12,
+        Spacing = 1,
+        Half = true, -- половинки (стиль Minecraft); false = плавное заполнение
+        Glyph = "●", -- символ: "♥", "▮", "★", "➤", любой текст
+        EmptyGlyph = false, -- false = тот же символ
+        Image = false, -- "rbxassetid://..." или getcustomasset(...) вместо символа
+        HalfImage = false, -- картинка половинки (если нет, делается обрезкой)
+        EmptyImage = false, -- картинка пустого (если нет, затемняется Image)
+        Color = WHITE,
+        EmptyColor = Color3.fromRGB(60, 60, 70),
+        Transparency = 0,
+        EmptyTransparency = 0.35,
+        Font = Enum.Font.GothamBold,
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.3 },
+    },
+
+    Number = {
+        Enabled = false,
+        Format = "%d", -- строка (получает значение и максимум) или function(value, max) -> string
+        Side = "Right", -- "Right" | "Left" | "Above" | "Below" относительно значков
+        Size = 12,
+        Gap = 4,
+        Color = WHITE,
+        Font = Enum.Font.GothamBold,
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.3 },
+    },
+
+    Background = { -- подложка под индикатор
+        Enabled = false,
+        Color = BLACK,
+        Transparency = 0.5,
+        Padding = 3,
+        Rounding = 4,
+    },
+}
+
+-- Anchor: точка на боксе (0..1), Pivot: какая точка индикатора садится в Anchor,
+-- Offset: сдвиг (px), Stack: куда растёт список индикаторов ("Up" | "Down" | "Center"),
+-- Gap: отступ между ними, Avoid: обходить имя/дистанцию ("Top" | "Bottom" | "Left")
+local STAT_PRESETS = {
+    Top = { Anchor = { 0.5, 0 }, Pivot = { 0.5, 1 }, Offset = { 0, -4 }, Stack = "Up", Gap = 3, Avoid = "Top" },
+    Bottom = { Anchor = { 0.5, 1 }, Pivot = { 0.5, 0 }, Offset = { 0, 4 }, Stack = "Down", Gap = 3, Avoid = "Bottom" },
+    Left = { Anchor = { 0, 0.5 }, Pivot = { 1, 0.5 }, Offset = { -5, 0 }, Stack = "Center", Gap = 3, Avoid = "Left" },
+    Right = { Anchor = { 1, 0.5 }, Pivot = { 0, 0.5 }, Offset = { 5, 0 }, Stack = "Center", Gap = 3 },
+    TopLeft = { Anchor = { 0, 0 }, Pivot = { 1, 1 }, Offset = { -4, -4 }, Stack = "Up", Gap = 3 },
+    TopRight = { Anchor = { 1, 0 }, Pivot = { 0, 1 }, Offset = { 4, -4 }, Stack = "Up", Gap = 3 },
+    BottomLeft = { Anchor = { 0, 1 }, Pivot = { 1, 0 }, Offset = { -4, 4 }, Stack = "Down", Gap = 3 },
+    BottomRight = { Anchor = { 1, 1 }, Pivot = { 0, 0 }, Offset = { 4, 4 }, Stack = "Down", Gap = 3 },
+    Center = { Anchor = { 0.5, 0.5 }, Pivot = { 0.5, 0.5 }, Offset = { 0, 0 }, Stack = "Center", Gap = 3 },
+}
+
 local DEFAULTS = {
     Enabled = true,
     TeamCheck = false, -- true: не показывать свою команду
@@ -163,6 +249,25 @@ local DEFAULTS = {
         Thickness = 2,
         Transparency = 0.1,
         MaxDistance = 300,
+    },
+
+    StatPresets = STAT_PRESETS, -- свои пресеты: StatPresets = { Мой = { Anchor = ..., ... } }
+
+    -- индикаторы над игроком: HP значками, патроны, что угодно.
+    -- Свои добавляются так: esp:Set({ Stats = { Ammo = { Value = ..., Max = ... } } })
+    Stats = {
+        Health = {
+            Enabled = false,
+            Position = "Top",
+            Order = 1,
+            Value = function(_, _, humanoid)
+                return humanoid and humanoid.Health
+            end,
+            Max = function(_, _, humanoid)
+                return humanoid and humanoid.MaxHealth
+            end,
+            Icons = { Glyph = "♥", Color = Color3.fromRGB(255, 60, 80) },
+        },
     },
 
     HealthBar = {
@@ -635,6 +740,426 @@ end
 
 function Info:Destroy()
     self.holder:Destroy()
+end
+
+---------------------------------------------------------------- stats
+
+-- сколько места занимают имя, дистанция, предмет и полоска здоровья
+local function reserved(settings, rect)
+    local text = settings.Text
+    local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
+    local size = math.floor(math.max(10, text.Size * (0.8 + 0.2 * scale)) + 0.5)
+    local top = text.Name and (size + 4) or 0
+    local bottom = 0
+    if text.Distance then
+        bottom += size + 1
+    end
+    if text.Tool then
+        bottom += size + 1
+    end
+    local bar = settings.HealthBar
+    local left = bar.Enabled and (bar.Width + bar.Gap + 3) or 0
+    return top, bottom, left
+end
+
+local Stats = {}
+Stats.__index = Stats
+
+function Stats.new(parent)
+    return setmetatable({
+        holder = create("Folder", { Name = "Stats", Parent = parent }),
+        states = {},
+    }, Stats)
+end
+
+local function newState(holder)
+    local plate = create("Frame", { BorderSizePixel = 0, ZIndex = 5, Visible = false, Parent = holder })
+    local number = create("TextLabel", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+        Visible = false,
+        Parent = holder,
+    })
+    return {
+        plate = plate,
+        corner = create("UICorner", { Parent = plate }),
+        number = number,
+        numberStroke = create("UIStroke", { Parent = number }),
+        icons = {},
+    }
+end
+
+local function newIcon(holder, image)
+    local object = create(image and "ImageLabel" or "TextLabel", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+        Visible = false,
+        Parent = holder,
+    })
+    return {
+        object = object,
+        image = image,
+        stroke = (not image) and create("UIStroke", { Parent = object }) or nil,
+        gradient = create("UIGradient", { Enabled = false, Parent = object }),
+    }
+end
+
+local function hideState(state)
+    set(state.plate, "Visible", false)
+    set(state.number, "Visible", false)
+    for _, icon in ipairs(state.icons) do
+        set(icon.object, "Visible", false)
+    end
+end
+
+function Stats:Hide()
+    for _, state in pairs(self.states) do
+        hideState(state)
+    end
+end
+
+function Stats:Destroy()
+    self.holder:Destroy()
+end
+
+local function styleStroke(stroke, outline)
+    set(stroke, "Enabled", outline.Enabled)
+    set(stroke, "Color", outline.Color)
+    set(stroke, "Thickness", outline.Thickness)
+    set(stroke, "Transparency", outline.Transparency)
+end
+
+-- резкая граница на доле f: слева цвет a, справа b (так делается половинка)
+local function twoTone(a, b, f)
+    f = math.clamp(f, 0.02, 0.98)
+    return ColorSequence.new({
+        ColorSequenceKeypoint.new(0, a),
+        ColorSequenceKeypoint.new(f, a),
+        ColorSequenceKeypoint.new(f + 0.004, b),
+        ColorSequenceKeypoint.new(1, b),
+    })
+end
+
+local function twoAlpha(a, b, f)
+    f = math.clamp(f, 0.02, 0.98)
+    return NumberSequence.new({
+        NumberSequenceKeypoint.new(0, a),
+        NumberSequenceKeypoint.new(f, a),
+        NumberSequenceKeypoint.new(f + 0.004, b),
+        NumberSequenceKeypoint.new(1, b),
+    })
+end
+
+-- f: 0 пустой, 1 полный, между ними частично
+local function paint(icon, ic, f, color)
+    local object, image = icon.object, icon.image
+    local colorKey, alphaKey = image and "ImageColor3" or "TextColor3", image and "ImageTransparency" or "TextTransparency"
+    local source = image and ic.Image or ic.Glyph
+    local tint, alpha = color, ic.Transparency
+    local partial = false
+
+    if f <= 0 then
+        if image then
+            source = ic.EmptyImage or ic.Image
+            tint = ic.EmptyImage and WHITE or ic.EmptyColor
+        else
+            source = ic.EmptyGlyph or ic.Glyph
+            tint = ic.EmptyColor
+        end
+        alpha = ic.EmptyTransparency
+    elseif f < 1 then
+        if image and f == 0.5 and ic.HalfImage then
+            source = ic.HalfImage
+        else
+            partial = true
+        end
+    end
+
+    set(object, image and "Image" or "Text", source)
+    if partial then
+        set(object, colorKey, WHITE)
+        set(object, alphaKey, 0)
+        local key = string.format("%.3f", f) .. tostring(color) .. tostring(ic.EmptyColor)
+            .. ic.Transparency .. ic.EmptyTransparency
+        if icon.key ~= key then
+            icon.key = key
+            icon.gradient.Color = twoTone(color, ic.EmptyColor, f)
+            icon.gradient.Transparency = twoAlpha(ic.Transparency, ic.EmptyTransparency, f)
+            icon.gradient.Rotation = 0
+        end
+        set(icon.gradient, "Enabled", true)
+    else
+        set(icon.gradient, "Enabled", false)
+        set(object, colorKey, tint)
+        set(object, alphaKey, alpha)
+    end
+end
+
+local function formatNumber(format, value, max)
+    if type(format) == "function" then
+        local ok, result = pcall(format, value, max)
+        return ok and tostring(result) or ""
+    end
+    local shown = math.ceil(value - 1e-6)
+    local ok, result = pcall(string.format, format, shown, math.ceil((max or value) - 1e-6))
+    return ok and result or ""
+end
+
+-- считает размер индикатора; ничего не рисует
+function Stats:_measure(key, o, scale, target, model, humanoid)
+    local okValue, value = pcall(o.Value, target, model, humanoid)
+    if not okValue or type(value) ~= "number" then
+        return nil
+    end
+    local max = o.Max
+    if type(max) == "function" then
+        local okMax, result = pcall(max, target, model, humanoid)
+        max = okMax and result or nil
+    end
+    if type(max) ~= "number" or max <= 0 then
+        max = nil
+    end
+
+    local state = self.states[key]
+    if not state then
+        state = newState(self.holder)
+        self.states[key] = state
+    end
+
+    local ic, nm, bg = o.Icons, o.Number, o.Background
+    local k = o.Scale and math.max(scale, o.MinScale) or 1
+
+    local frac = max and math.clamp(value / max, 0, 1) or 1
+    if o.Smooth > 0 then
+        state.shown = state.shown and state.shown + (frac - state.shown) * o.Smooth or frac
+        frac = state.shown
+    else
+        state.shown = frac
+    end
+
+    local fractions = {}
+    if ic.Enabled then
+        if ic.Mode == "Single" then
+            fractions[1] = value > 0 and 1 or 0
+        elseif ic.Mode == "Value" then
+            local filled = math.max(math.ceil(value - 1e-6), 0)
+            local total = (ic.ShowEmpty and max) and math.ceil(max - 1e-6) or filled
+            total = math.min(math.max(total, filled), ic.Limit)
+            for i = 1, total do
+                fractions[i] = i <= filled and 1 or 0
+            end
+        else
+            local total = math.clamp(math.floor(ic.Count), 1, 64)
+            local exact = frac * total
+            local halves = math.ceil(exact * 2 - 1e-6)
+            for i = 1, total do
+                if ic.Half then
+                    fractions[i] = halves >= i * 2 and 1 or (halves == i * 2 - 1 and 0.5 or 0)
+                else
+                    fractions[i] = math.clamp(exact - (i - 1), 0, 1)
+                end
+            end
+        end
+    end
+
+    local n = #fractions
+    local item = { key = key, o = o, state = state, fractions = fractions, n = n, value = value, max = max }
+
+    local color = ic.Color
+    if o.ColorByValue.Enabled then
+        color = o.ColorByValue.Low:Lerp(o.ColorByValue.High, frac)
+    end
+    item.color = color
+
+    -- размеры значков
+    local size = math.max(4, math.floor(ic.Size * k + 0.5))
+    local spacing = math.max(0, math.floor(ic.Spacing * k + 0.5))
+    local perRow = math.max(1, math.floor(ic.PerRow))
+    local iconsW, iconsH = 0, 0
+    if n > 0 then
+        iconsW = math.min(n, perRow) * (size + spacing) - spacing
+        iconsH = math.ceil(n / perRow) * (size + spacing) - spacing
+    end
+    item.size, item.spacing, item.perRow = size, spacing, perRow
+
+    -- число
+    local numW, numH = 0, 0
+    if nm.Enabled then
+        item.text = formatNumber(nm.Format, value, max)
+        item.numSize = math.max(8, math.floor(nm.Size * k + 0.5))
+        numW = math.floor(#item.text * item.numSize * 0.58 + 2)
+        numH = item.numSize + 2
+    end
+    if n == 0 and not nm.Enabled then
+        return nil
+    end
+
+    local gap = math.max(1, math.floor(nm.Gap * k + 0.5))
+    local w, h = iconsW, iconsH
+    item.iconX, item.iconY, item.numX, item.numY = 0, 0, 0, 0
+    if nm.Enabled and n > 0 then
+        local side = nm.Side
+        if side == "Left" then
+            w, h = iconsW + gap + numW, math.max(iconsH, numH)
+            item.numX, item.iconX = 0, numW + gap
+            item.numY, item.iconY = (h - numH) / 2, (h - iconsH) / 2
+        elseif side == "Above" or side == "Below" then
+            w, h = math.max(iconsW, numW), iconsH + gap + numH
+            item.iconX, item.numX = (w - iconsW) / 2, (w - numW) / 2
+            if side == "Above" then
+                item.numY, item.iconY = 0, numH + gap
+            else
+                item.iconY, item.numY = 0, iconsH + gap
+            end
+        else
+            w, h = iconsW + gap + numW, math.max(iconsH, numH)
+            item.iconY, item.numX = (h - iconsH) / 2, iconsW + gap
+            item.numY = (h - numH) / 2
+        end
+    elseif nm.Enabled then
+        w, h = numW, numH
+    end
+    item.numW, item.numH = numW, numH
+
+    local pad = bg.Enabled and math.max(0, math.floor(bg.Padding * k + 0.5)) or 0
+    item.pad = pad
+    item.w, item.h = w + pad * 2, h + pad * 2
+    return item
+end
+
+function Stats:_render(item, x, y)
+    local o, state = item.o, item.state
+    local ic, nm, bg = o.Icons, o.Number, o.Background
+    local pad = item.pad
+
+    set(state.plate, "Visible", bg.Enabled)
+    if bg.Enabled then
+        place(state.plate, x, y, item.w, item.h)
+        set(state.plate, "BackgroundColor3", bg.Color)
+        set(state.plate, "BackgroundTransparency", bg.Transparency)
+        local rounding = math.floor(bg.Rounding)
+        if state.rounding ~= rounding then
+            state.rounding = rounding
+            state.corner.CornerRadius = UDim.new(0, rounding)
+        end
+    end
+
+    -- смена типа значка (символ <-> картинка) пересоздаёт пул
+    local image = ic.Image and true or false
+    if state.image ~= image then
+        for _, icon in ipairs(state.icons) do
+            icon.object:Destroy()
+        end
+        state.icons, state.image = {}, image
+    end
+
+    local step = item.size + item.spacing
+    local baseX, baseY = x + pad + item.iconX, y + pad + item.iconY
+    for i = 1, item.n do
+        local icon = state.icons[i]
+        if not icon then
+            icon = newIcon(self.holder, image)
+            state.icons[i] = icon
+        end
+        local column, row = (i - 1) % item.perRow, math.floor((i - 1) / item.perRow)
+        local object = icon.object
+        place(object, math.floor(baseX + column * step), math.floor(baseY + row * step), item.size, item.size)
+        set(object, "Visible", true)
+        if not image then
+            set(object, "Font", ic.Font)
+            set(object, "TextSize", item.size)
+            styleStroke(icon.stroke, ic.Outline)
+        end
+        paint(icon, ic, item.fractions[i], item.color)
+    end
+    for i = item.n + 1, #state.icons do
+        set(state.icons[i].object, "Visible", false)
+    end
+
+    local label = state.number
+    set(label, "Visible", nm.Enabled)
+    if nm.Enabled then
+        place(label, math.floor(x + pad + item.numX), math.floor(y + pad + item.numY), item.numW, item.numH)
+        set(label, "Font", nm.Font)
+        set(label, "TextSize", item.numSize)
+        set(label, "TextColor3", nm.Color)
+        set(label, "Text", item.text)
+        styleStroke(state.numberStroke, nm.Outline)
+    end
+end
+
+function Stats:Update(rect, settings, keys, target, model, humanoid, distance)
+    local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
+    local groups, used = {}, {}
+
+    for _, key in ipairs(keys) do
+        local o = settings.Stats[key]
+        if o.Enabled and distance <= o.MaxDistance and rect.w >= o.MinBoxWidth then
+            local item = self:_measure(key, o, scale, target, model, humanoid)
+            if item then
+                used[key] = true
+                local list = groups[o.Position]
+                if not list then
+                    list = {}
+                    groups[o.Position] = list
+                end
+                table.insert(list, item)
+            end
+        end
+    end
+
+    for key, state in pairs(self.states) do
+        if not used[key] then
+            hideState(state)
+        end
+    end
+    if next(groups) == nil then
+        return
+    end
+
+    local top, bottom, left = reserved(settings, rect)
+    for name, list in pairs(groups) do
+        local preset = settings.StatPresets[name] or settings.StatPresets.Top
+        local anchor, pivot, offset = preset.Anchor, preset.Pivot or { 0.5, 0.5 }, preset.Offset or { 0, 0 }
+        local gap = preset.Gap or 3
+
+        local ax = rect.x + rect.w * anchor[1] + offset[1]
+        local ay = rect.y + rect.h * anchor[2] + offset[2]
+        if preset.Avoid == "Top" then
+            ay -= top
+        elseif preset.Avoid == "Bottom" then
+            ay += bottom
+        elseif preset.Avoid == "Left" then
+            ax -= left
+        end
+
+        local stack = preset.Stack or "Center"
+        local total = -gap
+        for _, item in ipairs(list) do
+            total += item.h + gap
+        end
+        local cursor = ay
+        if stack == "Center" then
+            cursor = ay - total * pivot[2]
+        end
+
+        for _, item in ipairs(list) do
+            local px = ax - item.w * pivot[1]
+            local py
+            if stack == "Up" then
+                cursor -= item.h
+                py = cursor
+                cursor -= gap
+            else
+                py = cursor
+                cursor += item.h + gap
+            end
+            local extra = item.o.Offset
+            self:_render(item, math.floor(px + extra[1] + 0.5), math.floor(py + extra[2] + 0.5))
+        end
+    end
 end
 
 ---------------------------------------------------------------- skeleton
@@ -1238,7 +1763,8 @@ local function destroyEntry(entry)
         entry.info:Destroy()
         entry.skeleton:Destroy()
         entry.extra:Destroy()
-        entry.box, entry.info, entry.skeleton, entry.extra = nil, nil, nil, nil
+        entry.stats:Destroy()
+        entry.box, entry.info, entry.skeleton, entry.extra, entry.stats = nil, nil, nil, nil, nil
     end
     if entry.highlight then
         entry.highlight:Destroy()
@@ -1256,6 +1782,7 @@ local function hideOverlay(entry) -- всё, кроме highlight
         entry.info:Hide()
         entry.skeleton:Hide()
         entry.extra:Hide()
+        entry.stats:Hide()
     end
 end
 
@@ -1298,6 +1825,26 @@ function Group:_rebuild()
         self.Settings.Box.Gradient.Colors = false
         self.Settings.Box.Fill.Gradient.Colors = false
     end
+
+    -- каждый индикатор дополняется шаблоном; порядок: Order, затем имя
+    local stats = self.Settings.Stats
+    local keys = {}
+    for key, value in pairs(stats) do
+        if type(value) == "table" then
+            stats[key] = merge(clone(STAT_TEMPLATE), value)
+            table.insert(keys, key)
+        else
+            stats[key] = nil -- Stats = { Ammo = false } удаляет индикатор
+        end
+    end
+    table.sort(keys, function(a, b)
+        local first, second = stats[a].Order, stats[b].Order
+        if first ~= second then
+            return first < second
+        end
+        return a < b
+    end)
+    self._statKeys = keys
 end
 
 -- временно выключить группу, настройки и цели сохраняются
@@ -1467,6 +2014,7 @@ function Group:_draw(camera, target, entry, now, wanted)
         entry.info = Info.new(self._esp._gui)
         entry.skeleton = Skeleton.new(self._esp._gui)
         entry.extra = Extra.new(self._esp._gui)
+        entry.stats = Stats.new(self._esp._gui)
     end
 
     if not rect then
@@ -1528,6 +2076,7 @@ function Group:_draw(camera, target, entry, now, wanted)
 
     entry.box:Update(rect, settings, color, now)
     entry.info:Update(rect, settings, health, name, distance, tool)
+    entry.stats:Update(rect, settings, self._statKeys, target, model, humanoid, distance)
 end
 
 ---------------------------------------------------------------- library
@@ -1635,6 +2184,11 @@ end
 function ESP:SetFeature(name, enabled)
     assert(type(DEFAULTS[name]) == "table" and DEFAULTS[name].Enabled ~= nil, "unknown feature")
     self:Set({ [name] = { Enabled = enabled } })
+end
+
+-- esp:SetStat("Health", true) включает индикатор
+function ESP:SetStat(name, enabled)
+    self:Set({ Stats = { [name] = { Enabled = enabled } } })
 end
 
 function ESP:Add(target, info)
