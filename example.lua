@@ -3,6 +3,15 @@ local ESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/Tweety0ff
 -- боксы, скелеты и highlight для игроков включены по умолчанию
 local esp = ESP.new()
 
+-- отдельные переключатели:
+-- esp:SetFeature("Box", false)
+-- esp:SetFeature("Skeleton", false)
+-- esp:SetFeature("Highlight", false)
+
+-- временно выключить всё и вернуть:
+-- esp:SetEnabled(false)
+-- esp:SetEnabled(true)
+
 -- всё меняется на лету:
 -- esp:Set({ Box = { Rounding = 0.35, CornerLength = 0.4 } })
 -- esp:Set({ Box = { Style = "Full" } })

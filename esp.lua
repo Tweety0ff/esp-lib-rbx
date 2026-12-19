@@ -113,6 +113,23 @@ local DEFAULTS = {
     },
     HighlightLimit = 100, -- только через ESP.new / esp:Set; ближние в приоритете
 
+    Tracer = {
+        Enabled = false,
+        Origin = "Bottom", -- "Bottom" | "Center" | "Top"
+        Color = false,
+        Thickness = 1,
+        Transparency = 0.2,
+    },
+
+    Arrows = { -- стрелки к целям вне экрана
+        Enabled = false,
+        Color = false,
+        Size = 18,
+        Radius = 0.35, -- доля меньшей стороны экрана
+    },
+
+    ShouldShow = nil, -- function(target, model) -> bool  false прячет цель
+
     HealthBar = {
         Enabled = false,
         Width = 3,
@@ -190,9 +207,45 @@ local function numberSequence(values)
     return NumberSequence.new(points)
 end
 
+-- запись свойства в GUI дорогая, поэтому пишем только изменения
+local written = setmetatable({}, { __mode = "k" })
+
+local function record(object)
+    local entry = written[object]
+    if not entry then
+        entry = {}
+        written[object] = entry
+    end
+    return entry
+end
+
+local function set(object, key, value)
+    local entry = record(object)
+    if entry[key] ~= value then
+        entry[key] = value
+        object[key] = value
+    end
+end
+
+local function move(object, x, y)
+    local entry = record(object)
+    if entry.x ~= x or entry.y ~= y then
+        entry.x, entry.y = x, y
+        object.Position = UDim2.fromOffset(x, y)
+    end
+end
+
+local function resize(object, w, h)
+    local entry = record(object)
+    if entry.w ~= w or entry.h ~= h then
+        entry.w, entry.h = w, h
+        object.Size = UDim2.fromOffset(w, h)
+    end
+end
+
 local function place(object, x, y, w, h)
-    object.Position = UDim2.fromOffset(x, y)
-    object.Size = UDim2.fromOffset(w, h)
+    move(object, x, y)
+    resize(object, w, h)
 end
 
 ---------------------------------------------------------------- piece / layer
@@ -226,7 +279,7 @@ end
 
 local function hideLayer(layer)
     for _, piece in ipairs(layer) do
-        piece.clip.Visible = false
+        set(piece.clip, "Visible", false)
     end
 end
 
@@ -245,29 +298,30 @@ local function drawLayer(layer, rect, style, expand, color, transparency, gradie
 
     for i, piece in ipairs(layer) do
         local visible = style.corners or i == 1
-        piece.clip.Visible = visible
+        set(piece.clip, "Visible", visible)
         if visible then
             local cx, cy, cw, ch = -expand, -expand, w + expand * 2, h + expand * 2
             if style.corners then
                 local side = CORNERS[i]
-                cw, ch = style.length + expand * 2, style.length + expand * 2
-                cx = side[1] == 0 and -expand or w - style.length - expand
-                cy = side[2] == 0 and -expand or h - style.length - expand
+                -- свечение не выходит за конец уголка, иначе перекрывает зазор
+                local cap = math.min(expand, style.cap)
+                cw, ch = style.length + expand + cap, style.length + expand + cap
+                cx = side[1] == 0 and -expand or w - style.length - cap
+                cy = side[2] == 0 and -expand or h - style.length - cap
             end
             place(piece.clip, x + cx, y + cy, cw, ch)
             place(piece.frame, inset - cx, inset - cy, innerW, innerH)
 
-            piece.corner.CornerRadius = UDim.new(0, math.max(radius - inset, 0))
-            piece.stroke.LineJoinMode = (round or radius > 0) and Enum.LineJoinMode.Round
-                or Enum.LineJoinMode.Miter
-            piece.stroke.Thickness = thickness + expand * 2
-            piece.stroke.Transparency = transparency
-            piece.stroke.Color = gradient and WHITE or color
+            set(piece.corner, "CornerRadius", UDim.new(0, math.max(radius - inset, 0)))
+            set(piece.stroke, "LineJoinMode", (round or radius > 0) and Enum.LineJoinMode.Round or Enum.LineJoinMode.Miter)
+            set(piece.stroke, "Thickness", thickness + expand * 2)
+            set(piece.stroke, "Transparency", transparency)
+            set(piece.stroke, "Color", gradient and WHITE or color)
 
-            piece.gradient.Enabled = gradient ~= nil
+            set(piece.gradient, "Enabled", gradient ~= nil)
             if gradient then
-                piece.gradient.Color = gradient.sequence
-                piece.gradient.Rotation = gradient.rotation
+                set(piece.gradient, "Color", gradient.sequence)
+                set(piece.gradient, "Rotation", gradient.rotation)
             end
         end
     end
@@ -348,16 +402,23 @@ function Box:Update(rect, settings, color, now)
     local scale = math.clamp(shortest / scaling.FullSize, 0, 1)
     local simple = shortest < scaling.SimpleBelow
     local thickness = math.max(1, math.floor(box.Thickness * scale + 0.5))
-    local corners = box.Style == "Corners" and not simple
-    local length = math.floor(shortest * math.clamp(box.CornerLength, 0, 0.45))
+    local corners = box.Style == "Corners"
+    local outline = box.Outline
+    local edge = outline.Enabled and math.max(1, math.floor(outline.Thickness)) or 0
     local radius = math.floor(shortest * math.clamp(box.Rounding, 0, 0.5))
+    local length = 0
     if corners then
+        -- между уголками всегда остаётся видимый зазор
+        local gap = math.max(3, math.floor(shortest * 0.3))
+        length = math.min(math.floor(shortest * box.CornerLength), math.floor((shortest - gap) / 2) - edge)
+        length = math.max(length, 1)
         radius = math.min(radius, math.floor(length * 0.8)) -- оставить прямой хвостик
     end
     local style = {
         thickness = thickness,
         radius = radius,
-        length = math.max(length, thickness + 1),
+        length = length,
+        cap = edge,
         corners = corners,
     }
 
@@ -377,18 +438,12 @@ function Box:Update(rect, settings, color, now)
         }
     end
 
-    local outline = box.Outline
-    local edge = 0
-    if outline.Enabled and not simple then
-        edge = math.max(1, math.floor(outline.Thickness))
-    end
-
     drawLayer(self.main, rect, style, 0, color, box.Transparency, gradient)
 
     if outline.Enabled then
         -- у мелких боксов обводка остаётся, но бледнее
         local fade = simple and math.max(outline.Transparency, 0.6) or outline.Transparency
-        drawLayer(self.outline, rect, style, math.max(edge, 1), outline.Color, fade)
+        drawLayer(self.outline, rect, style, edge, outline.Color, fade)
     else
         hideLayer(self.outline)
     end
@@ -406,31 +461,31 @@ function Box:Update(rect, settings, color, now)
     end
 
     local fill = box.Fill
-    self.fill.Visible = fill.Enabled
+    set(self.fill, "Visible", fill.Enabled)
     if fill.Enabled then
         place(self.fill, rect.x, rect.y, rect.w, rect.h)
-        self.fillCorner.CornerRadius = UDim.new(0, radius)
+        set(self.fillCorner, "CornerRadius", UDim.new(0, radius))
 
         local fade = fill.Gradient
-        self.fillGradient.Enabled = fade.Enabled
+        set(self.fillGradient, "Enabled", fade.Enabled)
         if fade.Enabled then
             local default = not box.Rainbow.Enabled
                 and (list == box.Gradient.Colors or (not list and color == box.Color))
             local colors = (default and fade.Colors) or list or self:_autoColors(color, box.Gradient.HueShift)
-            self.fill.BackgroundColor3 = WHITE
-            self.fill.BackgroundTransparency = 0
-            self.fillGradient.Color = self:_cached("fill", colors, colorSequence)
-            self.fillGradient.Transparency = self:_cached("fade", fade.Transparency, numberSequence)
-            self.fillGradient.Rotation = (fade.Rotation + now * fade.Speed) % 360
+            set(self.fill, "BackgroundColor3", WHITE)
+            set(self.fill, "BackgroundTransparency", 0)
+            set(self.fillGradient, "Color", self:_cached("fill", colors, colorSequence))
+            set(self.fillGradient, "Transparency", self:_cached("fade", fade.Transparency, numberSequence))
+            set(self.fillGradient, "Rotation", (fade.Rotation + now * fade.Speed) % 360)
         else
-            self.fill.BackgroundColor3 = fill.Color or color
-            self.fill.BackgroundTransparency = fill.Transparency
+            set(self.fill, "BackgroundColor3", fill.Color or color)
+            set(self.fill, "BackgroundTransparency", fill.Transparency)
         end
     end
 end
 
 function Box:Hide()
-    self.fill.Visible = false
+    set(self.fill, "Visible", false)
     hideLayer(self.main)
     hideLayer(self.outline)
     for _, layer in ipairs(self.glow) do
@@ -484,11 +539,11 @@ function Info.new(parent)
 end
 
 local function drawText(label, style, text, color, size, x, y)
-    label.Visible = true
-    label.Font = style.Font
-    label.TextSize = size
-    label.TextColor3 = color
-    label.Text = text
+    set(label, "Visible", true)
+    set(label, "Font", style.Font)
+    set(label, "TextSize", size)
+    set(label, "TextColor3", color)
+    set(label, "Text", text)
     place(label, x, y, 300, size + 2)
 end
 
@@ -497,7 +552,7 @@ function Info:Update(rect, settings, health, name, distance)
     local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
 
     local bar = settings.HealthBar
-    self.back.Visible = bar.Enabled and health ~= nil and rect.h >= 16
+    set(self.back, "Visible", bar.Enabled and health ~= nil and rect.h >= 16)
     if self.back.Visible then
         local width = math.max(2, math.floor(bar.Width * scale + 0.5))
         local gap = math.max(2, math.floor(bar.Gap * scale + 0.5))
@@ -506,7 +561,7 @@ function Info:Update(rect, settings, health, name, distance)
         place(self.back, rect.x - gap - width - 1, rect.y - 1, width + 2, rect.h + 2)
         local filled = math.floor(rect.h * self.shown + 0.5)
         place(self.bar, 1, 1 + rect.h - filled, width, filled)
-        self.bar.BackgroundColor3 = bar.Low:Lerp(bar.High, self.shown)
+        set(self.bar, "BackgroundColor3", bar.Low:Lerp(bar.High, self.shown))
     end
 
     local text = settings.Text
@@ -516,20 +571,20 @@ function Info:Update(rect, settings, health, name, distance)
     if text.Name and name then
         drawText(self.name, text, name, text.Color, size, center, rect.y - size - 6)
     else
-        self.name.Visible = false
+        set(self.name, "Visible", false)
     end
     if text.Distance then
         local value = string.format(text.DistanceFormat, math.floor(distance))
         drawText(self.distance, text, value, text.DistanceColor, size - 1, center, rect.y + rect.h + 4)
     else
-        self.distance.Visible = false
+        set(self.distance, "Visible", false)
     end
 end
 
 function Info:Hide()
-    self.back.Visible = false
-    self.name.Visible = false
-    self.distance.Visible = false
+    set(self.back, "Visible", false)
+    set(self.name, "Visible", false)
+    set(self.distance, "Visible", false)
 end
 
 function Info:Destroy()
@@ -567,10 +622,7 @@ local function sample(list, t)
 end
 
 -- суставы персонажа: R15 и R6
-local function joints(model)
-    local function part(name)
-        return model:FindFirstChild(name)
-    end
+local function joints(part)
     local function at(object, y) -- y: доля высоты части от центра
         return object and object.CFrame * Vector3.new(0, object.Size.Y * y, 0)
     end
@@ -668,29 +720,43 @@ end
 local function drawLine(frame, a, b, thickness)
     local dx, dy = b.X - a.X, b.Y - a.Y
     frame.Visible = true
-    frame.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+    move(frame, (a.X + b.X) / 2, (a.Y + b.Y) / 2)
     -- запас на толщину, чтобы скруглённые концы стыковались
-    frame.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thickness, thickness)
+    resize(frame, math.sqrt(dx * dx + dy * dy) + thickness, thickness)
     frame.Rotation = math.deg(math.atan2(dy, dx))
+end
+
+-- поиск частей кешируется; отсутствующие перепроверяются раз в полсекунды
+function Skeleton:_finder(model, now)
+    if self.model ~= model or now >= self.refresh then
+        self.model, self.refresh, self.parts = model, now + 0.5, {}
+    end
+    local parts = self.parts
+    return function(name)
+        local found = parts[name]
+        if found == nil or (found and found.Parent ~= model) then
+            found = model:FindFirstChild(name) or false
+            parts[name] = found
+        end
+        return found or nil
+    end
 end
 
 function Skeleton:Hide()
     for _, line in ipairs(self.lines) do
-        line.main.frame.Visible = false
-        line.back.frame.Visible = false
+        set(line.main.frame, "Visible", false)
+        set(line.back.frame, "Visible", false)
     end
     for _, dot in ipairs(self.dots) do
-        dot.Visible = false
+        set(dot, "Visible", false)
     end
-    self.ring.frame.Visible = false
-    self.ringBack.frame.Visible = false
+    set(self.ring.frame, "Visible", false)
+    set(self.ringBack.frame, "Visible", false)
 end
 
 function Skeleton:Update(camera, model, rect, settings, color, now)
     local options = settings.Skeleton
-    self:Hide()
-
-    local points, bones, head = joints(model)
+    local points, bones, head = joints(self:_finder(model, now))
     local screen = {}
     for name, position in pairs(points) do
         local point = camera:WorldToViewportPoint(position)
@@ -735,19 +801,21 @@ function Skeleton:Update(camera, model, rect, settings, color, now)
         end
 
         drawLine(line.main.frame, a, b, thickness)
-        line.main.frame.BackgroundTransparency = options.Transparency
+        set(line.main.frame, "BackgroundTransparency", options.Transparency)
         local first, second = colorAt(a), colorAt(b)
         local shaded = first ~= second
-        line.main.gradient.Enabled = shaded
-        line.main.frame.BackgroundColor3 = shaded and WHITE or first
+        set(line.main.gradient, "Enabled", shaded)
+        set(line.main.frame, "BackgroundColor3", shaded and WHITE or first)
         if shaded then
-            line.main.gradient.Color = ColorSequence.new(first, second)
+            set(line.main.gradient, "Color", ColorSequence.new(first, second))
         end
 
         if edge > 0 then
             drawLine(line.back.frame, a, b, thickness + edge * 2)
-            line.back.frame.BackgroundColor3 = outline.Color
-            line.back.frame.BackgroundTransparency = outline.Transparency
+            set(line.back.frame, "BackgroundColor3", outline.Color)
+            set(line.back.frame, "BackgroundTransparency", outline.Transparency)
+        else
+            set(line.back.frame, "Visible", false)
         end
     end
 
@@ -758,23 +826,25 @@ function Skeleton:Update(camera, model, rect, settings, color, now)
         end
     end
 
+    local ringShown, backShown = false, false
     local headSize = math.floor(headRadius * 2)
     if headSize > thickness * 2 + 2 then
         local function ring(object, stroke, ringColor, transparency, shade)
             local inner = headSize - stroke * 2
-            object.frame.Visible = inner > 0
-            object.frame.Position = UDim2.fromOffset(screen.head.X, screen.head.Y)
-            object.frame.Size = UDim2.fromOffset(inner, inner)
-            object.stroke.Thickness = stroke
-            object.stroke.Color = shade and WHITE or ringColor
-            object.stroke.Transparency = transparency
-            object.gradient.Enabled = shade ~= nil
+            set(object.frame, "Visible", inner > 0)
+            move(object.frame, screen.head.X, screen.head.Y)
+            resize(object.frame, inner, inner)
+            set(object.stroke, "Thickness", stroke)
+            set(object.stroke, "Color", shade and WHITE or ringColor)
+            set(object.stroke, "Transparency", transparency)
+            set(object.gradient, "Enabled", shade ~= nil)
             if shade then
-                object.gradient.Color = shade
+                set(object.gradient, "Color", shade)
             end
         end
         local above = { X = screen.head.X, Y = screen.head.Y - headRadius }
         local below = { X = screen.head.X, Y = screen.head.Y + headRadius }
+        ringShown = true
         ring(self.ring, thickness, colorAt(above), options.Transparency,
             ColorSequence.new(colorAt(above), colorAt(below)))
         if edge > 0 then
@@ -782,17 +852,18 @@ function Skeleton:Update(camera, model, rect, settings, color, now)
             local back = self.ringBack
             ring(back, thickness + edge * 2, outline.Color, outline.Transparency)
             local size = headSize + edge * 2 - (thickness + edge * 2) * 2
-            back.frame.Size = UDim2.fromOffset(size, size)
-            back.frame.Visible = size > 0
+            resize(back.frame, size, size)
+            set(back.frame, "Visible", size > 0)
+            backShown = true
         end
     elseif screen.head and screen.neck then
         bone(screen.head, screen.neck)
     end
 
     local joint = options.Joints
+    local count = 0
     if joint.Enabled and not small then
         local size = math.max(2, math.floor(joint.Size * scale + 0.5))
-        local count = 0
         for name, point in pairs(screen) do
             if name ~= "head" then
                 count += 1
@@ -801,12 +872,27 @@ function Skeleton:Update(camera, model, rect, settings, color, now)
                     dot = newDot(self.holder, 9)
                     self.dots[count] = dot
                 end
-                dot.Visible = true
-                dot.Position = UDim2.fromOffset(point.X, point.Y)
-                dot.Size = UDim2.fromOffset(size, size)
-                dot.BackgroundColor3 = joint.Color or colorAt(point)
+                set(dot, "Visible", true)
+                move(dot, point.X, point.Y)
+                resize(dot, size, size)
+                set(dot, "BackgroundColor3", joint.Color or colorAt(point))
             end
         end
+    end
+
+    -- прячем только то, что в этом кадре не понадобилось
+    for i = used + 1, #self.lines do
+        self.lines[i].main.frame.Visible = false
+        self.lines[i].back.frame.Visible = false
+    end
+    for i = count + 1, #self.dots do
+        self.dots[i].Visible = false
+    end
+    if not ringShown then
+        set(self.ring.frame, "Visible", false)
+    end
+    if not backShown then
+        set(self.ringBack.frame, "Visible", false)
     end
 end
 
@@ -837,13 +923,13 @@ local function updateHighlight(highlight, model, settings, color, now)
         transparency = pulse.Min + (pulse.Max - pulse.Min) * wave
     end
 
-    highlight.Adornee = model
-    highlight.FillColor = fill
-    highlight.FillTransparency = transparency
-    highlight.OutlineColor = outline
-    highlight.OutlineTransparency = options.OutlineTransparency
-    highlight.DepthMode = Enum.HighlightDepthMode[options.DepthMode]
-    highlight.Enabled = true
+    set(highlight, "Adornee", model)
+    set(highlight, "FillColor", fill)
+    set(highlight, "FillTransparency", transparency)
+    set(highlight, "OutlineColor", outline)
+    set(highlight, "OutlineTransparency", options.OutlineTransparency)
+    set(highlight, "DepthMode", Enum.HighlightDepthMode[options.DepthMode])
+    set(highlight, "Enabled", true)
 end
 
 ---------------------------------------------------------------- bounds
@@ -866,7 +952,20 @@ local function project(camera, cframe, size, acc)
 end
 
 -- что подсвечивать: персонаж (есть root) или произвольный объект (cframe + size)
-local function measure(object)
+local boxes = setmetatable({}, { __mode = "k" })
+
+local function boundingBox(model, now)
+    local pivot = model:GetPivot()
+    local cached = boxes[model]
+    if not cached or now >= cached.expires then
+        local cframe, size = model:GetBoundingBox()
+        cached = { offset = pivot:ToObjectSpace(cframe), size = size, expires = now + 0.5 }
+        boxes[model] = cached
+    end
+    return pivot * cached.offset, cached.size
+end
+
+local function measure(object, now)
     if object:IsA("BasePart") then
         return object.Position, nil, object.CFrame, object.Size
     end
@@ -876,7 +975,7 @@ local function measure(object)
         return root.Position, root, nil, nil, humanoid
     end
     if object:IsA("Model") then
-        local cframe, size = object:GetBoundingBox()
+        local cframe, size = boundingBox(object, now)
         if size.Magnitude > 0 then
             return cframe.Position, nil, cframe, size
         end
@@ -934,6 +1033,69 @@ local function getRect(camera, model, root, mode, cframe, size)
     return { x = x, y = y, w = w, h = h }
 end
 
+---------------------------------------------------------------- tracer + arrow
+
+local Extra = {}
+Extra.__index = Extra
+
+function Extra.new(parent)
+    local holder = create("Folder", { Name = "Extra", Parent = parent })
+    local arrow = create("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundTransparency = 1,
+        Text = "▲",
+        ZIndex = 9,
+        Visible = false,
+        Parent = holder,
+    })
+    create("UIStroke", { Color = BLACK, Thickness = 1, Transparency = 0.4, Parent = arrow })
+    return setmetatable({ holder = holder, line = newDot(holder, 2), arrow = arrow }, Extra)
+end
+
+function Extra:Tracer(camera, rect, options, color)
+    local view = camera.ViewportSize
+    local y = view.Y
+    if options.Origin == "Center" then
+        y = view.Y / 2
+    elseif options.Origin == "Top" then
+        y = 0
+    end
+    local from = { X = view.X / 2, Y = y }
+    local to = { X = rect.x + rect.w / 2, Y = rect.y + rect.h }
+    drawLine(self.line, from, to, options.Thickness)
+    set(self.line, "BackgroundColor3", options.Color or color)
+    set(self.line, "BackgroundTransparency", options.Transparency)
+end
+
+-- стрелка к цели, которой нет на экране
+function Extra:Arrow(camera, position, options, color)
+    local view = camera.ViewportSize
+    local point = camera:WorldToViewportPoint(position)
+    if point.Z > 0 and point.X >= 0 and point.X <= view.X and point.Y >= 0 and point.Y <= view.Y then
+        set(self.arrow, "Visible", false)
+        return false
+    end
+    local relative = camera.CFrame:PointToObjectSpace(position)
+    local angle = math.atan2(-relative.Y, relative.X)
+    local radius = math.min(view.X, view.Y) * options.Radius
+    set(self.arrow, "Visible", true)
+    set(self.arrow, "TextSize", options.Size)
+    set(self.arrow, "TextColor3", options.Color or color)
+    set(self.arrow, "Rotation", math.deg(angle) + 90)
+    resize(self.arrow, options.Size, options.Size)
+    move(self.arrow, view.X / 2 + math.cos(angle) * radius, view.Y / 2 + math.sin(angle) * radius)
+    return true
+end
+
+function Extra:Hide()
+    set(self.line, "Visible", false)
+    set(self.arrow, "Visible", false)
+end
+
+function Extra:Destroy()
+    self.holder:Destroy()
+end
+
 ---------------------------------------------------------------- group
 
 local function destroyEntry(entry)
@@ -941,7 +1103,8 @@ local function destroyEntry(entry)
         entry.box:Destroy()
         entry.info:Destroy()
         entry.skeleton:Destroy()
-        entry.box, entry.info, entry.skeleton = nil, nil, nil
+        entry.extra:Destroy()
+        entry.box, entry.info, entry.skeleton, entry.extra = nil, nil, nil, nil
     end
     if entry.highlight then
         entry.highlight:Destroy()
@@ -958,13 +1121,14 @@ local function hideOverlay(entry) -- всё, кроме highlight
         entry.box:Hide()
         entry.info:Hide()
         entry.skeleton:Hide()
+        entry.extra:Hide()
     end
 end
 
 local function hideEntry(entry)
     hideOverlay(entry)
     if entry.highlight then
-        entry.highlight.Enabled = false
+        set(entry.highlight, "Enabled", false)
     end
 end
 
@@ -999,6 +1163,11 @@ function Group:_rebuild()
         self.Settings.Box.Gradient.Colors = false
         self.Settings.Box.Fill.Gradient.Colors = false
     end
+end
+
+-- временно выключить группу, настройки и цели сохраняются
+function Group:SetEnabled(enabled)
+    self._paused = not enabled
 end
 
 function Group:Set(patch)
@@ -1077,7 +1246,9 @@ function Group:Clear()
     table.clear(self._targets)
 end
 
-function Group:_color(camera, target, entry, player, model, position)
+local rayParams = nil
+
+function Group:_color(camera, target, entry, player, model, position, now)
     local settings = self.Settings
     if settings.GetColor then
         local custom = settings.GetColor(target)
@@ -1090,12 +1261,17 @@ function Group:_color(camera, target, entry, player, model, position)
     end
     local check = settings.VisibleCheck
     if check.Enabled then
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { model, LocalPlayer.Character }
-        local origin = camera.CFrame.Position
-        local hit = Workspace:Raycast(origin, position - origin, params)
-        return hit and check.HiddenColor or check.VisibleColor
+        if not entry.rayAt or now >= entry.rayAt then
+            entry.rayAt = now + 0.1
+            if not rayParams then
+                rayParams = RaycastParams.new()
+                rayParams.FilterType = Enum.RaycastFilterType.Exclude
+            end
+            rayParams.FilterDescendantsInstances = { model, LocalPlayer.Character }
+            local origin = camera.CFrame.Position
+            entry.hidden = Workspace:Raycast(origin, position - origin, rayParams) ~= nil
+        end
+        return entry.hidden and check.HiddenColor or check.VisibleColor
     end
     if settings.UseTeamColor and player and player.Team then
         return player.TeamColor.Color
@@ -1118,7 +1294,11 @@ function Group:_draw(camera, target, entry, now, wanted)
         return hideEntry(entry)
     end
 
-    local position, root, cframe, size, humanoid = measure(model)
+    if settings.ShouldShow and not settings.ShouldShow(target, model) then
+        return hideEntry(entry)
+    end
+
+    local position, root, cframe, size, humanoid = measure(model, now)
     if not position or (humanoid and humanoid.Health <= 0) then
         return hideEntry(entry)
     end
@@ -1127,7 +1307,7 @@ function Group:_draw(camera, target, entry, now, wanted)
         return hideEntry(entry)
     end
 
-    local color = self:_color(camera, target, entry, player, model, position)
+    local color = self:_color(camera, target, entry, player, model, position, now)
 
     -- highlight не зависит от рамки на экране, лимит раздаётся в ESP:_render
     if settings.Highlight.Enabled and distance <= settings.Highlight.MaxDistance then
@@ -1135,20 +1315,34 @@ function Group:_draw(camera, target, entry, now, wanted)
             entry = entry, model = model, settings = settings, color = color, distance = distance,
         })
     elseif entry.highlight then
-        entry.highlight.Enabled = false
+        set(entry.highlight, "Enabled", false)
     end
 
     local rect = getRect(camera, model, root, settings.Box.Bounds, cframe, size)
-    if not rect then
+    local arrows = settings.Arrows.Enabled
+    if not rect and not arrows then
         return hideOverlay(entry)
     end
 
-    if not entry.box then -- GUI создаётся только когда цель впервые на экране
+    if not entry.box then -- GUI создаётся только когда понадобился
         entry.box = Box.new(self._esp._gui)
         entry.info = Info.new(self._esp._gui)
         entry.skeleton = Skeleton.new(self._esp._gui)
+        entry.extra = Extra.new(self._esp._gui)
+    end
+
+    if not rect then
+        hideOverlay(entry)
+        entry.visible = entry.extra:Arrow(camera, position, settings.Arrows, color)
+        return
     end
     entry.visible = true
+    set(entry.extra.arrow, "Visible", false)
+    if settings.Tracer.Enabled then
+        entry.extra:Tracer(camera, rect, settings.Tracer, color)
+    else
+        set(entry.extra.line, "Visible", false)
+    end
 
     if settings.Skeleton.Enabled and humanoid and distance <= settings.Skeleton.MaxDistance then
         entry.skeleton:Update(camera, model, rect, settings, color, now)
@@ -1187,6 +1381,12 @@ local function guiParent()
 end
 
 function ESP.new(settings)
+    -- повторный запуск скрипта не оставляет старый ESP поверх нового
+    local env = typeof(getgenv) == "function" and getgenv() or nil
+    if env and env.__EspLib then
+        env.__EspLib:Destroy()
+    end
+
     local self = setmetatable({
         _patch = clone(settings or {}),
         _groups = {},
@@ -1224,10 +1424,15 @@ function ESP.new(settings)
     connect(Players.PlayerRemoving, function(player)
         self.Players:Remove(player)
     end)
-    connect(RunService.RenderStepped, function()
+    -- сразу после камеры, чтобы боксы не отставали на кадр
+    self._bind = "EspLib_" .. tostring(self)
+    RunService:BindToRenderStep(self._bind, Enum.RenderPriority.Camera.Value + 1, function()
         self:_render()
     end)
 
+    if env then
+        env.__EspLib = self
+    end
     return self
 end
 
@@ -1243,6 +1448,21 @@ function ESP:Set(patch)
     for _, group in ipairs(self._groups) do
         group:_rebuild()
     end
+end
+
+-- временно выключить всё; пока выключено, кадры почти ничего не стоят
+function ESP:SetEnabled(enabled)
+    self._paused = not enabled
+end
+
+function ESP:IsEnabled()
+    return not self._paused
+end
+
+-- name: "Box", "Skeleton", "Highlight", "HealthBar", "Tracer", "Arrows"
+function ESP:SetFeature(name, enabled)
+    assert(type(DEFAULTS[name]) == "table" and DEFAULTS[name].Enabled ~= nil, "unknown feature")
+    self:Set({ [name] = { Enabled = enabled } })
 end
 
 function ESP:Add(target, info)
@@ -1261,8 +1481,18 @@ function ESP:_render()
     local now = os.clock()
     local wanted = {}
     for _, group in ipairs(self._groups) do
+        local paused = self._paused or group._paused
         for target, entry in pairs(group._targets) do
-            group:_draw(camera, target, entry, now, wanted)
+            if paused then
+                hideEntry(entry)
+            else
+                -- ошибка на одной цели не ломает остальные
+                local ok, message = pcall(group._draw, group, camera, target, entry, now, wanted)
+                if not ok and not self._warned then
+                    self._warned = true
+                    warn("[esp-lib] " .. tostring(message))
+                end
+            end
         end
     end
 
@@ -1274,7 +1504,7 @@ function ESP:_render()
     for i = limit + 1, #wanted do
         local highlight = wanted[i].entry.highlight
         if highlight then
-            highlight.Enabled = false
+            set(highlight, "Enabled", false)
         end
     end
     for i = 1, math.min(limit, #wanted) do
@@ -1287,6 +1517,11 @@ function ESP:_render()
 end
 
 function ESP:Destroy()
+    if self._destroyed then
+        return
+    end
+    self._destroyed = true
+    RunService:UnbindFromRenderStep(self._bind)
     for _, connection in ipairs(self._connections) do
         connection:Disconnect()
     end

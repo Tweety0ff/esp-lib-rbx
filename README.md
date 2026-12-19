@@ -19,12 +19,14 @@ local esp = ESP.new()
 | `group:Watch(container, { Filter, Descendants, Text, Color }?)` | следить за папкой |
 | `group:WatchTag(tag, { Text, Color }?)` | следить за тегом `CollectionService` |
 | `group:Clear()` / `esp:Destroy()` | убрать |
+| `esp:SetEnabled(bool)` / `group:SetEnabled(bool)` | временно выключить и вернуть |
+| `esp:SetFeature(name, bool)` | `"Box"`, `"Skeleton"`, `"Highlight"`, `"HealthBar"`, `"Tracer"`, `"Arrows"` |
 
 Настройки меняйте только через `Set`.
 
 ## Общие настройки
 
-`Enabled`, `TeamCheck`, `UseTeamColor`, `MaxDistance`, `GetColor(target)`,
+`Enabled`, `ShouldShow(target, model)`, `TeamCheck`, `UseTeamColor`, `MaxDistance`, `GetColor(target)`,
 `VisibleCheck { Enabled, VisibleColor, HiddenColor }`,
 `Scaling { FullSize, SimpleBelow }`
 
@@ -62,6 +64,11 @@ local esp = ESP.new()
 `Rainbow { Enabled, Speed, Saturation }`, `Pulse { Enabled, Speed, Min, Max }`
 
 `HighlightLimit` (общая настройка, `100`): сколько ближайших целей получают Highlight.
+
+## Tracer и Arrows
+
+`Tracer { Enabled, Origin, Color, Thickness, Transparency }`,
+`Arrows { Enabled, Color, Size, Radius }`. По умолчанию выключены.
 
 ## HealthBar
 
