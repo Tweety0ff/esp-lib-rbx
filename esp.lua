@@ -251,6 +251,12 @@ local DEFAULTS = {
         MaxDistance = 300,
     },
 
+    -- куда сохранять картинки, скачанные по ссылке (папка внутри workspace экзекьютора)
+    Assets = {
+        Folder = "esp-lib/icons",
+        Download = true, -- false: ссылки не качаются, берутся только уже сохранённые файлы
+    },
+
     StatPresets = STAT_PRESETS, -- свои пресеты: StatPresets = { Мой = { Anchor = ..., ... } }
 
     -- индикаторы над игроком: HP значками, патроны, что угодно.
@@ -742,6 +748,211 @@ function Info:Destroy()
     self.holder:Destroy()
 end
 
+---------------------------------------------------------------- assets
+
+-- Картинки для значков: rbxassetid, файл из workspace или ссылка на любой сайт.
+-- Ссылка качается один раз (в фоне, кадры не висят), сохраняется в папку и дальше
+-- берётся с диска. Пока картинка не готова, рисуется символ Glyph.
+local Assets = { folder = "esp-lib/icons", download = true, cache = {}, warned = {} }
+
+local function warnOnce(key, message)
+    if not Assets.warned[key] then
+        Assets.warned[key] = true
+        warn("[esp-lib] " .. message)
+    end
+end
+
+local IMAGE_EXTENSIONS = { "png", "jpg", "bmp" }
+
+local function sniff(body)
+    if body:sub(1, 8) == "\137PNG\r\n\26\n" then
+        return "png"
+    elseif body:sub(1, 3) == "\255\216\255" then
+        return "jpg"
+    elseif body:sub(1, 2) == "BM" then
+        return "bmp"
+    end
+    return nil
+end
+
+-- ссылки "поделиться" -> прямые ссылки на файл
+local function normalizeUrl(url)
+    local drive = url:match("drive%.google%.com/file/d/([%w_-]+)") or url:match("drive%.google%.com/open%?id=([%w_-]+)")
+    if drive then
+        return "https://drive.google.com/uc?export=download&id=" .. drive
+    end
+    if url:find("dropbox.com", 1, true) then
+        url = (url:gsub("dl=0", "dl=1"))
+        if not url:find("dl=1", 1, true) then
+            url ..= (url:find("?", 1, true) and "&" or "?") .. "dl=1"
+        end
+        return url
+    end
+    local imgur = url:match("^https?://imgur%.com/(%w+)/?$")
+    if imgur then
+        return "https://i.imgur.com/" .. imgur .. ".png"
+    end
+    local user, rest = url:match("^https?://github%.com/([^/]+/[^/]+)/blob/(.+)$")
+    if user then
+        return "https://raw.githubusercontent.com/" .. user .. "/" .. rest
+    end
+    return url
+end
+
+local function fetch(url)
+    local ok, body = pcall(function()
+        return game:HttpGet(url)
+    end)
+    if ok and type(body) == "string" and #body > 0 then
+        return body
+    end
+    local requester = typeof(request) == "function" and request or typeof(http_request) == "function" and http_request or nil
+    if requester then
+        local okRequest, response = pcall(requester, { Url = url, Method = "GET" })
+        if okRequest and type(response) == "table" and response.StatusCode == 200 and type(response.Body) == "string" then
+            return response.Body
+        end
+    end
+    return nil
+end
+
+local function hash(text)
+    local value = 5381
+    for i = 1, #text do
+        value = (value * 33 + text:byte(i)) % 4294967296
+    end
+    return string.format("%08x", value)
+end
+
+local function hasFiles()
+    return typeof(writefile) == "function"
+        and typeof(isfile) == "function"
+        and typeof(makefolder) == "function"
+        and typeof(isfolder) == "function"
+        and typeof(getcustomasset) == "function"
+end
+
+local function ensureFolder(path)
+    local current = ""
+    for part in path:gmatch("[^/\\]+") do
+        current = current == "" and part or (current .. "/" .. part)
+        if not isfolder(current) then
+            makefolder(current)
+        end
+    end
+end
+
+-- блокирующая загрузка (вызывается из отдельного потока)
+local function load(entry, url, folder, name)
+    if not hasFiles() then
+        entry.failed = true
+        warnOnce("files", "executor has no file functions (writefile/getcustomasset), icons from URLs are unavailable")
+        return
+    end
+    ensureFolder(folder)
+    local base = folder:gsub("\\", "/"):gsub("/+$", "") .. "/" .. (name or hash(url))
+    for _, extension in ipairs(IMAGE_EXTENSIONS) do
+        local path = base .. "." .. extension
+        if isfile(path) then
+            entry.path, entry.asset = path, getcustomasset(path)
+            return
+        end
+    end
+    if not Assets.download then
+        entry.failed = true
+        return
+    end
+    local body = fetch(url)
+    if not body then
+        entry.failed = true
+        warnOnce(url, "could not download " .. url)
+        return
+    end
+    if #body > 8 * 1024 * 1024 then
+        entry.failed = true
+        warnOnce(url, "image is too large (over 8 MB): " .. url)
+        return
+    end
+    local extension = sniff(body)
+    if not extension then
+        entry.failed = true
+        warnOnce(url, "not a PNG/JPG/BMP image (GIF, WebP and SVG are not supported by Roblox), convert it: " .. url)
+        return
+    end
+    local path = base .. "." .. extension
+    writefile(path, body)
+    entry.path, entry.asset = path, getcustomasset(path)
+end
+
+function Assets.configure(options)
+    if options then
+        Assets.folder = options.Folder or "esp-lib/icons"
+        Assets.download = options.Download ~= false
+    end
+end
+
+-- source: "rbxassetid://1", 123456, "https://...", "file.png" (из workspace) или
+--         { Url = "...", Folder = "моя/папка", Name = "heart" }
+-- Возвращает строку для Image или nil, пока картинка не готова.
+function Assets.resolve(source, wait)
+    if not source then
+        return nil
+    end
+    local url, folder, name
+    if type(source) == "table" then
+        url, folder, name = source.Url or source[1], source.Folder, source.Name
+    elseif type(source) == "number" then
+        url = tostring(source)
+    else
+        url = source
+    end
+    if type(url) ~= "string" or url == "" then
+        return nil
+    end
+
+    if url:match("^%d+$") then
+        return "rbxassetid://" .. url
+    end
+    local library = url:match("roblox%.com/library/(%d+)") or url:match("roblox%.com/catalog/(%d+)")
+    if library then
+        return "rbxassetid://" .. library
+    end
+    if url:match("^rbx") then
+        return url
+    end
+
+    local isUrl = url:match("^https?://") ~= nil
+    folder = folder or Assets.folder
+    if name then
+        name = tostring(name):gsub("[^%w_%-]", "_")
+    end
+    local key = (isUrl and "url|" or "file|") .. folder .. "|" .. url .. "|" .. tostring(name)
+    local entry = Assets.cache[key]
+    if not entry then
+        entry = {}
+        Assets.cache[key] = entry
+        if isUrl then
+            if wait then
+                load(entry, normalizeUrl(url), folder, name)
+            else
+                task.spawn(load, entry, normalizeUrl(url), folder, name)
+            end
+        end
+    end
+
+    if not isUrl and not entry.asset and not entry.failed and hasFiles() then
+        local now = os.clock()
+        if not entry.next or now >= entry.next then
+            entry.next = now + 1 -- файл может появиться позже
+            local path = url:gsub("^file:", "")
+            if isfile(path) then
+                entry.path, entry.asset = path, getcustomasset(path)
+            end
+        end
+    end
+    return entry.asset, entry.path
+end
+
 ---------------------------------------------------------------- stats
 
 -- сколько места занимают имя, дистанция, предмет и полоска здоровья
@@ -853,25 +1064,25 @@ local function twoAlpha(a, b, f)
 end
 
 -- f: 0 пустой, 1 полный, между ними частично
-local function paint(icon, ic, f, color)
+local function paint(icon, ic, f, color, images)
     local object, image = icon.object, icon.image
     local colorKey, alphaKey = image and "ImageColor3" or "TextColor3", image and "ImageTransparency" or "TextTransparency"
-    local source = image and ic.Image or ic.Glyph
+    local source = image and images.full or ic.Glyph
     local tint, alpha = color, ic.Transparency
     local partial = false
 
     if f <= 0 then
         if image then
-            source = ic.EmptyImage or ic.Image
-            tint = ic.EmptyImage and WHITE or ic.EmptyColor
+            source = images.empty or images.full
+            tint = images.empty and WHITE or ic.EmptyColor
         else
             source = ic.EmptyGlyph or ic.Glyph
             tint = ic.EmptyColor
         end
         alpha = ic.EmptyTransparency
     elseif f < 1 then
-        if image and f == 0.5 and ic.HalfImage then
-            source = ic.HalfImage
+        if image and f == 0.5 and images.half then
+            source = images.half
         else
             partial = true
         end
@@ -929,6 +1140,19 @@ function Stats:_measure(key, o, scale, target, model, humanoid)
     end
 
     local ic, nm, bg = o.Icons, o.Number, o.Background
+
+    -- картинки: пока не загружены, вместо них рисуется символ
+    local images = ic._images
+    if ic.Image and not images then
+        local full = Assets.resolve(ic.Image)
+        if full then
+            images = { full = full, half = Assets.resolve(ic.HalfImage), empty = Assets.resolve(ic.EmptyImage) }
+            if (not ic.HalfImage or images.half) and (not ic.EmptyImage or images.empty) then
+                ic._images = images
+            end
+        end
+    end
+
     local k = o.Scale and math.max(scale, o.MinScale) or 1
 
     local frac = max and math.clamp(value / max, 0, 1) or 1
@@ -965,7 +1189,7 @@ function Stats:_measure(key, o, scale, target, model, humanoid)
     end
 
     local n = #fractions
-    local item = { key = key, o = o, state = state, fractions = fractions, n = n, value = value, max = max }
+    local item = { key = key, o = o, state = state, fractions = fractions, n = n, value = value, max = max, images = images }
 
     local color = ic.Color
     if o.ColorByValue.Enabled then
@@ -1047,7 +1271,7 @@ function Stats:_render(item, x, y)
     end
 
     -- смена типа значка (символ <-> картинка) пересоздаёт пул
-    local image = ic.Image and true or false
+    local image = item.images ~= nil
     if state.image ~= image then
         for _, icon in ipairs(state.icons) do
             icon.object:Destroy()
@@ -1072,7 +1296,7 @@ function Stats:_render(item, x, y)
             set(object, "TextSize", item.size)
             styleStroke(icon.stroke, ic.Outline)
         end
-        paint(icon, ic, item.fractions[i], item.color)
+        paint(icon, ic, item.fractions[i], item.color, item.images)
     end
     for i = item.n + 1, #state.icons do
         set(state.icons[i].object, "Visible", false)
@@ -2123,6 +2347,7 @@ function ESP.new(settings)
 
     self._highlights = create("Folder", { Name = "EspLibHighlights", Parent = guiParent() })
     self.Players = self:Group()
+    Assets.configure(self.Players.Settings.Assets)
 
     local function connect(signal, callback)
         table.insert(self._connections, signal:Connect(callback))
@@ -2163,6 +2388,14 @@ function ESP:Set(patch)
     merge(self._patch, patch)
     for _, group in ipairs(self._groups) do
         group:_rebuild()
+    end
+    Assets.configure(self.Players.Settings.Assets)
+end
+
+-- скачать картинки заранее: esp:Preload({ "https://...", { Url = "...", Name = "heart" } })
+function ESP:Preload(list)
+    for _, source in ipairs(list) do
+        Assets.resolve(source)
     end
 end
 
@@ -2277,6 +2510,13 @@ function ESP:Destroy()
     table.clear(self._groups)
     self._highlights:Destroy()
     self._gui:Destroy()
+end
+
+-- скачать и сохранить картинку сразу (ждёт загрузки). Возвращает asset для Image и путь к файлу.
+-- ESP.Download("https://...", { Folder = "моя/папка", Name = "heart" })
+function ESP.Download(url, options)
+    options = options or {}
+    return Assets.resolve({ Url = url, Folder = options.Folder, Name = options.Name }, true)
 end
 
 return ESP

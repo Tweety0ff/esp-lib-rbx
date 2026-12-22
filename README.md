@@ -97,6 +97,23 @@ esp:Set({ Stats = { Ammo = {                                  -- свой инд
   `Size`, `Gap`, `Color`, `Font`, `Outline`.
 - `Background`: `Enabled`, `Color`, `Transparency`, `Padding`, `Rounding`.
 
+**Картинки по ссылке.** В `Image`, `HalfImage` и `EmptyImage` можно указать:
+`"rbxassetid://123"` или просто число, файл из workspace (`"hearts/full.png"`), или ссылку на любой сайт:
+
+```lua
+esp:Set({ Assets = { Folder = "myscript/icons" } })   -- папка в workspace для скачанного
+esp:Set({ Stats = { Health = { Icons = {
+    Image      = "https://i.imgur.com/AAAA.png",
+    HalfImage  = { Url = "https://drive.google.com/file/d/ID/view", Name = "heart_half" },
+    EmptyImage = { Url = "https://example.com/empty.png", Folder = "myscript/other", Name = "heart_empty" },
+} } } })
+```
+Картинка качается в фоне один раз, сохраняется в папку и дальше берётся с диска (пока она не готова, рисуется
+`Glyph`). Чтобы скачать заново, удалите файл. Ссылки «поделиться» Google Drive, Dropbox, Imgur и GitHub (`blob`)
+превращаются в прямые сами. Форматы: PNG, JPG, BMP (GIF, WebP и SVG Roblox не показывает).
+Нужен экзекьютор с `writefile` и `getcustomasset`. Заранее скачать: `esp:Preload({ ссылки })`,
+или сразу `ESP.Download(url, { Folder = "...", Name = "..." })`.
+
 **Значки из Minecraft:** задайте `Image`, `HalfImage` и `EmptyImage` (`"rbxassetid://..."`
 или `getcustomasset("heart.png")`). Без картинок используется символ `Glyph`;
 если вместо него квадратик, смените `Font`.
