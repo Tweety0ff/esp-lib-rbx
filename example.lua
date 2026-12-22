@@ -24,7 +24,9 @@ local esp = ESP.new()
 
 -- всё меняется на лету:
 -- esp:Set({ Box = { Rounding = 0.35, CornerLength = 0.4 } })
--- esp:Set({ Box = { Style = "Full" } })
+-- esp:Set({ Box = { Style = "Full" } })          -- обычный бокс
+-- esp:Set({ Box = { CornerShape = "Cut" } })     -- или "Square", "Round"
+-- esp:Set({ Box = { Fill = { Enabled = false } } })
 -- esp:Set({ Box = { Color = Color3.fromRGB(255, 90, 140) } })
 -- esp:Set({ Box = { Glow = { Enabled = false }, Fill = { Enabled = false } } })
 

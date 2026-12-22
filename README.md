@@ -35,11 +35,14 @@ local esp = ESP.new()
 | Ключ | По умолчанию | Описание |
 |---|---|---|
 | `Enabled` | `true` | |
-| `Style` | `"Corners"` | `"Full"` или `"Corners"` |
-| `Bounds` | `"Static"` | для персонажей: `"Static"` или `"Dynamic"` |
+| `Style` | `"Corners"` | `"Full"` обычный бокс, `"Corners"` уголки, `"Dots"` точки по углам |
+| `CornerShape` | `"Round"` | `"Round"`, `"Square"`, `"Cut"` (срезанные) |
+| `CutSize`, `DotSize` | `0.14`, `7` | размер среза и точек |
+| `Bounds` | `"Tight"` | для персонажей: `"Tight"`, `"Static"`, `"Dynamic"` |
+| `Smooth` | `14` | сглаживание размера, `0` выключает |
 | `Color`, `Transparency` | белый, `0` | свой `Color` перекрашивает и градиент |
 | `Thickness` | `2` | максимум, вдали тоньше |
-| `Rounding` | `0.24` | скругление, доля ширины |
+| `Rounding` | `0.24` | скругление; число или `{TL, TR, BR, BL}` |
 | `CornerLength` | `0.3` | длина уголков, `0..0.45` |
 | `Outline` | вкл | `Color`, `Thickness`, `Transparency` |
 | `Gradient` | вкл | `Colors` (`false` = из `Color`), `HueShift`, `Rotation`, `Speed` |
@@ -154,6 +157,24 @@ esp:Set({ AutoHide = { Enabled = true, Check = function() return false end } })
 
 `Tracer { Enabled, Origin, Color, Thickness, Transparency }`,
 `Arrows { Enabled, Color, Size, Radius }`. По умолчанию выключены.
+
+### Виды углов и заливка
+
+```lua
+esp:Set({ Box = { Style = "Full" } })                                   -- обычный бокс
+esp:Set({ Box = { Style = "Full", CornerShape = "Square" } })           -- обычный, острые углы
+esp:Set({ Box = { Style = "Corners", CornerShape = "Cut" } })           -- срезанные уголки
+esp:Set({ Box = { Style = "Full", CornerShape = "Cut" } })              -- восьмиугольник
+esp:Set({ Box = { Style = "Dots" } })                                   -- точки по углам
+esp:Set({ Box = { Rounding = { 0.4, 0, 0.4, 0 } } })                    -- разные углы
+
+esp:Set({ Box = { Fill = { Enabled = false } } })                       -- без заливки
+esp:Set({ Box = { Fill = { Gradient = { Enabled = false },
+    Color = Color3.fromRGB(255, 0, 0), Transparency = 0.85 } } })       -- свой сплошной цвет
+esp:Set({ Box = { Fill = { Gradient = {
+    Colors = { Color3.fromRGB(255, 0, 0), Color3.fromRGB(0, 0, 255) } } } } }) -- свой градиент
+```
+Заливка всегда прямоугольная: под `"Cut"` она чуть выступает за срезы.
 
 ## HealthBar
 

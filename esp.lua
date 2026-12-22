@@ -123,12 +123,20 @@ local DEFAULTS = {
 
     Box = {
         Enabled = true,
-        Style = "Corners", -- "Full" | "Corners"
-        Bounds = "Static", -- для персонажей: "Static" | "Dynamic"
+        Style = "Corners", -- "Full" (обычный) | "Corners" (4 уголка) | "Dots" (точки по углам)
+        CornerShape = "Round", -- "Round" | "Square" | "Cut" (срезанные)
+        CutSize = 0.14, -- размер среза для "Cut", доля ширины
+        DotSize = 7, -- точки для "Dots", px
+        -- размер бокса персонажа:
+        -- "Tight" по частям тела (не толстеет под углом), "Static" объёмная коробка, "Dynamic" все части
+        Bounds = "Tight",
+        Smooth = 14, -- сглаживание размера (чтобы не дрожал от анимаций), 0 = без него
         Color = WHITE,
         Transparency = 0,
         Thickness = 2,
-        Rounding = 0.24, -- скругление, доля ширины (0..0.5)
+        -- скругление, доля ширины (0..0.5); можно каждый угол отдельно:
+        -- Rounding = { верхний левый, верхний правый, нижний правый, нижний левый }
+        Rounding = 0.24,
         CornerLength = 0.3, -- длина уголков, доля ширины (0..0.45)
 
         Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.2 },
@@ -396,6 +404,164 @@ local function place(object, x, y, w, h)
     resize(object, w, h)
 end
 
+---------------------------------------------------------------- line box
+
+-- определены ниже, нужны боксу из линий
+local newDot, newLine, drawLine, sample
+
+-- бокс из отдельных линий: срезанные углы и точки
+local LineBox = {}
+LineBox.__index = LineBox
+
+function LineBox.new(parent)
+    return setmetatable({ parent = parent, main = {}, back = {}, glow = {}, dots = {}, dotsBack = {} }, LineBox)
+end
+
+function LineBox:Hide()
+    for _, pool in ipairs({ self.main, self.back, self.glow }) do
+        for _, line in ipairs(pool) do
+            set(line.frame, "Visible", false)
+        end
+    end
+    for _, pool in ipairs({ self.dots, self.dotsBack }) do
+        for _, dot in ipairs(pool) do
+            set(dot, "Visible", false)
+        end
+    end
+end
+
+-- отрезки { x1, y1, x2, y2 } для рамки со срезанными углами
+local function cutSegments(rect, cut, length, corners)
+    local segments = {}
+    if corners then
+        -- у каждого угла: плечо, срез, плечо
+        for _, side in ipairs({ { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } }) do
+            local x, y = rect.x + rect.w * side[1], rect.y + rect.h * side[2]
+            local dx, dy = side[1] == 0 and 1 or -1, side[2] == 0 and 1 or -1
+            table.insert(segments, { x + dx * cut, y, x + dx * length, y })
+            table.insert(segments, { x, y + dy * cut, x + dx * cut, y })
+            table.insert(segments, { x, y + dy * cut, x, y + dy * length })
+        end
+    else
+        local x, y, r, b = rect.x, rect.y, rect.x + rect.w, rect.y + rect.h
+        segments = {
+            { x + cut, y, r - cut, y },
+            { r - cut, y, r, y + cut },
+            { r, y + cut, r, b - cut },
+            { r, b - cut, r - cut, b },
+            { r - cut, b, x + cut, b },
+            { x + cut, b, x, b - cut },
+            { x, b - cut, x, y + cut },
+            { x, y + cut, x + cut, y },
+        }
+    end
+    return segments
+end
+
+local function lineAt(pool, parent, index, zindex)
+    local line = pool[index]
+    if not line then
+        line = newLine(parent, zindex)
+        pool[index] = line
+    end
+    return line
+end
+
+local function paintLine(line, x1, y1, x2, y2, thickness, first, second, transparency)
+    drawLine(line.frame, { X = x1, Y = y1 }, { X = x2, Y = y2 }, thickness)
+    set(line.frame, "BackgroundTransparency", transparency)
+    local shaded = first ~= second
+    set(line.gradient, "Enabled", shaded)
+    set(line.frame, "BackgroundColor3", shaded and WHITE or first)
+    if shaded then
+        local key = tostring(first) .. tostring(second)
+        if line.key ~= key then
+            line.key = key
+            line.gradient.Color = ColorSequence.new(first, second)
+        end
+    end
+end
+
+local function dotAt(pool, parent, index, zindex, x, y, size, color, transparency)
+    local dot = pool[index]
+    if not dot then
+        dot = newDot(parent, zindex)
+        pool[index] = dot
+    end
+    set(dot, "Visible", true)
+    move(dot, x, y)
+    resize(dot, size, size)
+    set(dot, "BackgroundColor3", color)
+    set(dot, "BackgroundTransparency", transparency)
+end
+
+-- info: thickness, edge, scale, length, color, list, rotation
+function LineBox:Draw(rect, box, info)
+    local thickness, edge = info.thickness, info.edge
+    local outline = box.Outline
+    local list = info.list
+    local radians = math.rad(info.rotation or 0)
+    local dirX, dirY = math.cos(radians), math.sin(radians)
+    local span = math.abs(rect.w * dirX) + math.abs(rect.h * dirY)
+    local function colorAt(x, y)
+        if not list then
+            return info.color
+        end
+        local t = ((x - rect.x - rect.w / 2) * dirX + (y - rect.y - rect.h / 2) * dirY) / math.max(span, 1) + 0.5
+        return sample(list, math.clamp(t, 0, 1))
+    end
+
+    local lines, dots = 0, 0
+    if box.Style == "Dots" then
+        local size = math.max(3, math.floor(box.DotSize * math.max(info.scale, 0.5) + 0.5))
+        for _, side in ipairs({ { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } }) do
+            dots += 1
+            local x, y = rect.x + rect.w * side[1], rect.y + rect.h * side[2]
+            dotAt(self.dots, self.parent, dots, 4, x, y, size, colorAt(x, y), box.Transparency)
+            if edge > 0 then
+                dotAt(self.dotsBack, self.parent, dots, 3, x, y, size + edge * 2, outline.Color, outline.Transparency)
+            end
+        end
+    else
+        local shortest = math.min(rect.w, rect.h)
+        local cut = math.max(2, math.floor(shortest * math.clamp(box.CutSize, 0, 0.3)))
+        local length = math.max(info.length, cut + 2)
+        local glow = box.Glow
+        local glowSize = math.floor(glow.Size * info.scale + 0.5)
+        for _, segment in ipairs(cutSegments(rect, cut, length, box.Style == "Corners")) do
+            lines += 1
+            local x1, y1, x2, y2 = segment[1], segment[2], segment[3], segment[4]
+            local first, second = colorAt(x1, y1), colorAt(x2, y2)
+            paintLine(lineAt(self.main, self.parent, lines, 4), x1, y1, x2, y2, thickness, first, second, box.Transparency)
+            if edge > 0 then
+                paintLine(lineAt(self.back, self.parent, lines, 3), x1, y1, x2, y2, thickness + edge * 2,
+                    outline.Color, outline.Color, outline.Transparency)
+            elseif self.back[lines] then
+                set(self.back[lines].frame, "Visible", false)
+            end
+            if glow.Enabled and glowSize >= 2 then
+                local color = glow.Color or first
+                paintLine(lineAt(self.glow, self.parent, lines, 2), x1, y1, x2, y2, thickness + glowSize,
+                    color, color, glow.Transparency)
+            elseif self.glow[lines] then
+                set(self.glow[lines].frame, "Visible", false)
+            end
+        end
+    end
+
+    for _, pool in ipairs({ self.main, self.back, self.glow }) do
+        for i = lines + 1, #pool do
+            set(pool[i].frame, "Visible", false)
+        end
+    end
+    for i = dots + 1, #self.dots do
+        set(self.dots[i], "Visible", false)
+    end
+    for i = (edge > 0 and dots or 0) + 1, #self.dotsBack do
+        set(self.dotsBack[i], "Visible", false)
+    end
+end
+
 ---------------------------------------------------------------- piece / layer
 
 -- piece = обрезающий контейнер + рамка внутри.
@@ -446,10 +612,19 @@ local function drawLayer(layer, rect, style, expand, color, transparency, gradie
 
     for i, piece in ipairs(layer) do
         local visible = style.corners or i == 1
+        local pieceRadius = style.radii and style.radii[i] or radius
         set(piece.clip, "Visible", visible)
         if visible then
             local cx, cy, cw, ch = -expand, -expand, w + expand * 2, h + expand * 2
-            if style.corners then
+            if style.halves then
+                -- обычный бокс с разными углами: четыре четверти одной рамки
+                local side = CORNERS[i]
+                local halfW, halfH = math.floor(w / 2), math.floor(h / 2)
+                cw = (side[1] == 0 and halfW or w - halfW) + expand
+                ch = (side[2] == 0 and halfH or h - halfH) + expand
+                cx = side[1] == 0 and -expand or halfW
+                cy = side[2] == 0 and -expand or halfH
+            elseif style.corners then
                 local side = CORNERS[i]
                 -- свечение не выходит за конец уголка, иначе перекрывает зазор
                 local cap = math.min(expand, style.cap)
@@ -460,8 +635,8 @@ local function drawLayer(layer, rect, style, expand, color, transparency, gradie
             place(piece.clip, x + cx, y + cy, cw, ch)
             place(piece.frame, inset - cx, inset - cy, innerW, innerH)
 
-            set(piece.corner, "CornerRadius", UDim.new(0, math.max(radius - inset, 0)))
-            set(piece.stroke, "LineJoinMode", (round or radius > 0) and Enum.LineJoinMode.Round or Enum.LineJoinMode.Miter)
+            set(piece.corner, "CornerRadius", UDim.new(0, math.max(pieceRadius - inset, 0)))
+            set(piece.stroke, "LineJoinMode", (round or pieceRadius > 0) and Enum.LineJoinMode.Round or Enum.LineJoinMode.Miter)
             set(piece.stroke, "Thickness", thickness + expand * 2)
             set(piece.stroke, "Transparency", transparency)
             set(piece.stroke, "Color", gradient and WHITE or color)
@@ -499,6 +674,7 @@ function Box.new(parent)
         glow = glow,
         outline = newLayer(holder, 3),
         main = newLayer(holder, 4),
+        lines = LineBox.new(holder),
         cache = {},
     }, Box)
 end
@@ -553,22 +729,50 @@ function Box:Update(rect, settings, color, now)
     local corners = box.Style == "Corners"
     local outline = box.Outline
     local edge = outline.Enabled and math.max(1, math.floor(outline.Thickness)) or 0
-    local radius = math.floor(shortest * math.clamp(box.Rounding, 0, 0.5))
+    -- скругление: одно число или четыре (TL, TR, BR, BL)
+    local function toPixels(value)
+        return math.floor(shortest * math.clamp(value or 0, 0, 0.5))
+    end
+    local radius, radii = 0, nil
+    if box.CornerShape ~= "Square" then
+        local rounding = box.Rounding
+        if type(rounding) == "table" then
+            local tl, tr = toPixels(rounding[1]), toPixels(rounding[2])
+            local br, bl = toPixels(rounding[3]), toPixels(rounding[4])
+            radius = math.floor((tl + tr + br + bl) / 4)
+            if tl ~= tr or tr ~= br or br ~= bl then
+                radii = { tl, tr, bl, br } -- порядок кусков: TL, TR, BL, BR
+            end
+        else
+            radius = toPixels(rounding)
+        end
+    end
     local length = 0
     if corners then
         -- между уголками всегда остаётся видимый зазор
         local gap = math.max(3, math.floor(shortest * 0.3))
         length = math.min(math.floor(shortest * box.CornerLength), math.floor((shortest - gap) / 2) - edge)
         length = math.max(length, 1)
-        radius = math.min(radius, math.floor(length * 0.8)) -- оставить прямой хвостик
+        local limit = math.floor(length * 0.8) -- оставить прямой хвостик
+        radius = math.min(radius, limit)
+        if radii then
+            for i = 1, 4 do
+                radii[i] = math.min(radii[i], limit)
+            end
+        end
     end
+    local halves = not corners and radii ~= nil
     local style = {
         thickness = thickness,
         radius = radius,
+        radii = radii,
         length = length,
         cap = edge,
-        corners = corners,
+        corners = corners or halves,
+        halves = halves,
     }
+    -- вдали срезы и точки не читаются, там остаётся простой бокс
+    local useLines = not simple and (box.Style == "Dots" or box.CornerShape == "Cut")
 
     local gradient = nil
     local list = nil
@@ -586,25 +790,44 @@ function Box:Update(rect, settings, color, now)
         }
     end
 
-    drawLayer(self.main, rect, style, 0, color, box.Transparency, gradient)
-
-    if outline.Enabled then
-        -- у мелких боксов обводка остаётся, но бледнее
-        local fade = simple and math.max(outline.Transparency, 0.6) or outline.Transparency
-        drawLayer(self.outline, rect, style, edge, outline.Color, fade)
-    else
+    if useLines then
+        hideLayer(self.main)
         hideLayer(self.outline)
-    end
-
-    local glow = box.Glow
-    local glowSize = math.floor(glow.Size * scale + 0.5)
-    for i, layer in ipairs(self.glow) do
-        if glow.Enabled and not simple and glowSize >= 2 then
-            local expand = edge + math.max(1, math.floor(glowSize * i / GLOW_STEPS))
-            local glowGradient = not glow.Color and gradient or nil
-            drawLayer(layer, rect, style, expand, glow.Color or color, glow.Transparency, glowGradient, true)
-        else
+        for _, layer in ipairs(self.glow) do
             hideLayer(layer)
+        end
+        self.lines:Draw(rect, box, {
+            thickness = thickness,
+            edge = edge,
+            scale = scale,
+            length = length,
+            color = color,
+            list = list,
+            rotation = gradient and gradient.rotation,
+        })
+        radius = 0
+    else
+        self.lines:Hide()
+        drawLayer(self.main, rect, style, 0, color, box.Transparency, gradient)
+
+        if outline.Enabled then
+            -- у мелких боксов обводка остаётся, но бледнее
+            local fade = simple and math.max(outline.Transparency, 0.6) or outline.Transparency
+            drawLayer(self.outline, rect, style, edge, outline.Color, fade)
+        else
+            hideLayer(self.outline)
+        end
+
+        local glow = box.Glow
+        local glowSize = math.floor(glow.Size * scale + 0.5)
+        for i, layer in ipairs(self.glow) do
+            if glow.Enabled and not simple and glowSize >= 2 then
+                local expand = edge + math.max(1, math.floor(glowSize * i / GLOW_STEPS))
+                local glowGradient = not glow.Color and gradient or nil
+                drawLayer(layer, rect, style, expand, glow.Color or color, glow.Transparency, glowGradient, true)
+            else
+                hideLayer(layer)
+            end
         end
     end
 
@@ -633,6 +856,7 @@ function Box:Update(rect, settings, color, now)
 end
 
 function Box:Hide()
+    self.lines:Hide()
     set(self.fill, "Visible", false)
     hideLayer(self.main)
     hideLayer(self.outline)
@@ -1403,7 +1627,7 @@ local function palette(settings, color)
 end
 
 -- t: 0..1 по списку, дальше идёт туда-обратно
-local function sample(list, t)
+function sample(list, t)
     if #list < 2 then
         return list[1] or WHITE
     end
@@ -1476,7 +1700,7 @@ end
 local Skeleton = {}
 Skeleton.__index = Skeleton
 
-local function newDot(parent, zindex)
+function newDot(parent, zindex)
     local frame = create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         BorderSizePixel = 0,
@@ -1488,7 +1712,7 @@ local function newDot(parent, zindex)
     return frame
 end
 
-local function newLine(parent, zindex)
+function newLine(parent, zindex)
     local frame = newDot(parent, zindex)
     return { frame = frame, gradient = create("UIGradient", { Enabled = false, Parent = frame }) }
 end
@@ -1512,7 +1736,7 @@ function Skeleton.new(parent)
     }, Skeleton)
 end
 
-local function drawLine(frame, a, b, thickness)
+function drawLine(frame, a, b, thickness)
     local dx, dy = b.X - a.X, b.Y - a.Y
     set(frame, "Visible", true)
     move(frame, (a.X + b.X) / 2, (a.Y + b.Y) / 2)
@@ -1784,12 +2008,51 @@ local function measure(object, now)
     return nil
 end
 
-local function getRect(camera, model, root, mode, cframe, size)
+-- части тела, по которым строится "Tight"
+local R15_PARTS = {
+    "Head", "UpperTorso", "LowerTorso", "LeftUpperArm", "RightUpperArm", "LeftHand", "RightHand",
+    "LeftUpperLeg", "RightUpperLeg", "LeftFoot", "RightFoot",
+}
+local R6_PARTS = { "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+local tightCache = setmetatable({}, { __mode = "k" })
+
+local function tightParts(model, now)
+    local cached = tightCache[model]
+    if not cached or now >= cached.expires then
+        local names = model:FindFirstChild("UpperTorso") and R15_PARTS or R6_PARTS
+        local parts = {}
+        for _, name in ipairs(names) do
+            local part = model:FindFirstChild(name)
+            if part and part:IsA("BasePart") then
+                table.insert(parts, part)
+            end
+        end
+        cached = { parts = parts, expires = now + 0.5 }
+        tightCache[model] = cached
+    end
+    return cached.parts
+end
+
+local function getRect(camera, model, root, mode, cframe, size, now)
     local acc = { minX = math.huge, minY = math.huge, maxX = -math.huge, maxY = -math.huge }
 
     if cframe then
         if not project(camera, cframe, size, acc) then
             return nil
+        end
+    elseif mode == "Tight" then
+        -- центр части на экране плюс её средняя толщина: от угла камеры бокс не раздувается
+        local focal = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2))
+        for _, part in ipairs(tightParts(model, now)) do
+            if part.Parent == model then
+                local point = camera:WorldToViewportPoint(part.Position)
+                if point.Z > 0.1 then
+                    local extent = part.Size
+                    local r = (extent.X + extent.Y + extent.Z) / 6 * focal / point.Z
+                    acc.minX, acc.maxX = math.min(acc.minX, point.X - r), math.max(acc.maxX, point.X + r)
+                    acc.minY, acc.maxY = math.min(acc.minY, point.Y - r), math.max(acc.maxY, point.Y + r)
+                end
+            end
         end
     elseif mode == "Dynamic" then
         -- только прямые части: без аксессуаров и инструментов
@@ -1803,7 +2066,7 @@ local function getRect(camera, model, root, mode, cframe, size)
     end
 
     if acc.minX == math.huge then
-        -- объёмный бокс по повороту персонажа: лёжа и под углом он не схлопывается
+        -- объёмная коробка по повороту персонажа: режим Static и запасной вариант
         local center = camera:WorldToViewportPoint(root.Position)
         if center.Z <= 0.1 then
             return nil
@@ -1811,15 +2074,21 @@ local function getRect(camera, model, root, mode, cframe, size)
         if not project(camera, root.CFrame, Vector3.new(3.4, 5.7, 1.8), acc, Vector3.new(0, -0.25, 0)) then
             return nil
         end
-        -- минимум: половина размера персонажа лицом к камере, чтобы вид сверху не давал точку
-        local focal = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2))
-        local minW, minH = 3.4 * focal / center.Z * 0.5, 5.7 * focal / center.Z * 0.5
-        local width, height = acc.maxX - acc.minX, acc.maxY - acc.minY
-        if width < minW then
-            acc.minX, acc.maxX = acc.minX - (minW - width) / 2, acc.maxX + (minW - width) / 2
-        end
-        if height < minH then
-            acc.minY, acc.maxY = acc.minY - (minH - height) / 2, acc.maxY + (minH - height) / 2
+    end
+
+    -- минимальный размер, чтобы вид строго сверху не давал точку
+    if root and not cframe and mode ~= "Dynamic" then
+        local center = camera:WorldToViewportPoint(root.Position)
+        if center.Z > 0.1 then
+            local focal = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2))
+            local minW, minH = 3.4 * focal / center.Z * 0.45, 5.7 * focal / center.Z * 0.4
+            local width, height = acc.maxX - acc.minX, acc.maxY - acc.minY
+            if width < minW then
+                acc.minX, acc.maxX = acc.minX - (minW - width) / 2, acc.maxX + (minW - width) / 2
+            end
+            if height < minH then
+                acc.minY, acc.maxY = acc.minY - (minH - height) / 2, acc.maxY + (minH - height) / 2
+            end
         end
     end
 
@@ -1977,6 +2246,21 @@ end
 
 function Extra:Destroy()
     self.holder:Destroy()
+end
+
+-- сглаживается только размер, центр остаётся точным, поэтому бокс не отстаёт
+local function smoothRect(entry, rect, speed, now)
+    local last = entry.smoothAt
+    entry.smoothAt = now
+    if speed <= 0 or not entry.width or not last or now - last > 0.25 then
+        entry.width, entry.height = rect.w, rect.h
+        return rect
+    end
+    local alpha = math.min(1, (now - last) * speed)
+    entry.width += (rect.w - entry.width) * alpha
+    entry.height += (rect.h - entry.height) * alpha
+    local w, h = math.floor(entry.width + 0.5), math.floor(entry.height + 0.5)
+    return { x = math.floor(rect.x + (rect.w - w) / 2 + 0.5), y = math.floor(rect.y + (rect.h - h) / 2 + 0.5), w = w, h = h }
 end
 
 ---------------------------------------------------------------- group
@@ -2227,7 +2511,7 @@ function Group:_draw(camera, target, entry, now, wanted)
         set(entry.highlight, "Enabled", false)
     end
 
-    local rect = getRect(camera, model, root, settings.Box.Bounds, cframe, size)
+    local rect = getRect(camera, model, root, settings.Box.Bounds, cframe, size, now)
     local arrows = settings.Arrows.Enabled
     if not rect and not arrows then
         return hideOverlay(entry)
@@ -2247,6 +2531,7 @@ function Group:_draw(camera, target, entry, now, wanted)
         return
     end
     entry.visible = true
+    rect = smoothRect(entry, rect, settings.Box.Smooth, now)
     set(entry.extra.arrow, "Visible", false)
     if settings.Tracer.Enabled then
         entry.extra:Tracer(camera, rect, settings.Tracer, color)
