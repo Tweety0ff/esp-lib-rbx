@@ -27,7 +27,6 @@ local esp = ESP.new()
 ## Общие настройки
 
 `Enabled`, `AutoHide { Enabled, Interval, Check }`, `Performance { FarDistance, FarEvery }`, `ShouldShow(target, model)`, `TeamCheck`, `UseTeamColor`, `MaxDistance`, `GetColor(target)`,
-`VisibleCheck { Enabled, VisibleColor, HiddenColor }`,
 `Scaling { FullSize, SimpleBelow }`
 
 ## Box
@@ -142,8 +141,8 @@ esp:Set({ Stats = { Health = { Position = "MyPlace" } } })
 Общий вид задаётся в `Text`: `Font`, `Size`, `Transparency`, `UseTargetColor`,
 `Outline { Enabled, Color, Thickness, Transparency }`, `Gradient { Enabled, Colors, Rotation, Speed }`,
 `Rainbow { Enabled, Speed, Saturation }`, `Background { Enabled, Color, Transparency, Padding, Rounding }`,
-`NameFormat`, `ToolFormat`. Любое из этого можно переопределить для одной надписи в
-`NameStyle`, `DistanceStyle`, `ToolStyle` (там же `Color`, `Offset = {x, y}`).
+`NameFormat`. Любое из этого можно переопределить для одной надписи в
+`NameStyle`, `DistanceStyle` (там же `Color`, `Offset = {x, y}`).
 
 ```lua
 esp:Set({ Text = { Name = true, NameStyle = {
@@ -161,11 +160,9 @@ esp:Set({ Text = { Distance = true, DistanceStyle = { Color = Color3.fromRGB(255
 **Трейсер:** `Outline`, `Gradient`. **Стрелки:** `Symbol`, `Font`, `Size`, `Color`, `Transparency`, `Outline`.
 **Цифры индикаторов:** `Number.Gradient`.
 
-## Box3D, LookLine, Text.Tool
+## LookLine
 
-`Box3D { Enabled, Color, Gradient, Thickness, Transparency, MaxDistance }`,
-`LookLine { Enabled, Length, Color, Thickness, Transparency, MaxDistance }`,
-`Text.Tool` показывает предмет в руке. Всё выключено по умолчанию.
+`LookLine { Enabled, Length, Color, Thickness, Transparency, MaxDistance }` — куда смотрит игрок. По умолчанию выключено.
 
 ## AutoHide
 

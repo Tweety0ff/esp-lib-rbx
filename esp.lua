@@ -115,18 +115,6 @@ local DEFAULTS = {
     MaxDistance = 2000,
     GetColor = nil, -- function(target) -> Color3?  свой цвет для цели
 
-    VisibleCheck = {
-        Enabled = false,
-        VisibleColor = Color3.fromRGB(90, 255, 140),
-        HiddenColor = Color3.fromRGB(255, 80, 100),
-    },
-
-    -- чтобы вдали бокс не превращался в кружок
-    Scaling = {
-        FullSize = 60, -- ширина бокса (px), с которой эффекты в полную силу
-        SimpleBelow = 30, -- уже этой ширины: тонкий цельный бокс без свечения
-    },
-
     Box = {
         Enabled = true,
         Style = "Corners", -- "Full" (обычный) | "Corners" (4 уголка) | "Dots" (точки по углам)
@@ -150,7 +138,7 @@ local DEFAULTS = {
         Gradient = {
             Enabled = true,
             Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
-            HueShift = 0.15, -- для своих цветов (команда, видимость, Color)
+            HueShift = 0.15, -- для своих цветов (команда, Color)
             Rotation = 90,
             Speed = 90, -- градусов в секунду
         },
@@ -258,15 +246,6 @@ local DEFAULTS = {
         FarEvery = 3, -- обновлять каждый N-й кадр; 1 = всегда
     },
 
-    Box3D = {
-        Enabled = false,
-        Color = false, -- false = цвет цели (с градиентом по высоте)
-        Gradient = true,
-        Thickness = 1,
-        Transparency = 0.1,
-        MaxDistance = 300,
-    },
-
     LookLine = { -- куда смотрит игрок
         Enabled = false,
         Length = 10, -- студов
@@ -322,8 +301,6 @@ local DEFAULTS = {
     Text = {
         Name = false,
         Distance = false,
-        Tool = false, -- предмет в руке
-        ToolColor = Color3.fromRGB(255, 215, 120),
         DistancePosition = "Bottom", -- "Bottom" снизу | "Top" над игроком (под именем)
         DistanceFormat = "[%dm]", -- [30m]; "%d m" даст 30 m
         Font = Enum.Font.GothamMedium,
@@ -331,11 +308,10 @@ local DEFAULTS = {
         Color = WHITE,
         DistanceColor = Color3.fromRGB(190, 195, 210),
         NameFormat = "%s", -- например "[%s]"
-        ToolFormat = "%s",
 
         -- общий вид всех надписей
         Transparency = 0,
-        UseTargetColor = false, -- красить в цвет цели (команда, видимость)
+        UseTargetColor = false, -- красить в цвет цели (команда)
         Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.35 },
         Gradient = {
             Enabled = false,
@@ -349,7 +325,6 @@ local DEFAULTS = {
         -- отдельный вид каждой надписи: любое из общего, а также Color, Font, Size, Offset = { x, y }
         NameStyle = {},
         DistanceStyle = {},
-        ToolStyle = {},
     },
 }
 
@@ -828,7 +803,7 @@ function Box:Update(rect, settings, color, now)
         color = Color3.fromHSV((now * box.Rainbow.Speed) % 1, box.Rainbow.Saturation, 1)
     elseif box.Gradient.Enabled then
         list = box.Gradient.Colors
-        if not list or color ~= box.Color then -- цвет команды, видимости и т.п.
+        if not list or color ~= box.Color then -- цвет команды и т.п.
             list = self:_autoColors(color, box.Gradient.HueShift)
         end
         color = list[1]
@@ -1045,7 +1020,6 @@ function Info.new(parent)
         barGradient = { gradient = create("UIGradient", { Enabled = false, Parent = bar }) },
         name = newTag(holder),
         distance = newTag(holder),
-        tool = newTag(holder),
     }, Info)
 end
 
@@ -1090,7 +1064,7 @@ function Info:_bar(rect, settings, health, scale, now)
 end
 
 -- health: 0..1 или nil, если у цели нет здоровья
-function Info:Update(rect, settings, health, name, distance, tool, color, now)
+function Info:Update(rect, settings, health, name, distance, color, now)
     local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
     local under = self:_bar(rect, settings, health, scale, now)
 
@@ -1113,16 +1087,8 @@ function Info:Update(rect, settings, health, name, distance, tool, color, now)
         local value = string.format(text.DistanceFormat, math.floor(distance))
         local y = above and (rect.y - distanceSize - 6) or below
         drawTag(self.distance, styles.Distance, value, color, scale, center, y, now)
-        if not above then
-            below += distanceSize + 2
-        end
     else
         hideTag(self.distance)
-    end
-    if text.Tool and tool then
-        drawTag(self.tool, styles.Tool, string.format(text.ToolFormat, tool), color, scale, center, below, now)
-    else
-        hideTag(self.tool)
     end
 end
 
@@ -1130,7 +1096,6 @@ function Info:Hide()
     set(self.back, "Visible", false)
     hideTag(self.name)
     hideTag(self.distance)
-    hideTag(self.tool)
 end
 
 function Info:Destroy()
@@ -1358,9 +1323,6 @@ local function reserved(settings, rect)
         else
             bottom += height
         end
-    end
-    if text.Tool then
-        bottom += labelSize(styles.Tool, scale) + 2
     end
     local bar = settings.HealthBar
     local side = bar.Enabled and (bar.Width + bar.Gap + 3) or 0
@@ -2355,62 +2317,6 @@ function Extra:Arrow(camera, position, options, color)
     return true
 end
 
-local CUBE = {}
-for a = 0, 7 do
-    for _, bit in ipairs({ 1, 2, 4 }) do
-        if math.floor(a / bit) % 2 == 0 then
-            table.insert(CUBE, { a, a + bit })
-        end
-    end
-end
-
-function Extra:HideCube()
-    if self.cube then
-        for _, line in ipairs(self.cube) do
-            set(line.frame, "Visible", false)
-        end
-    end
-end
-
--- объёмный бокс вокруг цели
-function Extra:Cube(camera, cframe, size, rect, settings, color)
-    local options = settings.Box3D
-    local points = {}
-    for a = 0, 7 do
-        local corner = Vector3.new(a % 2 * 2 - 1, math.floor(a / 2) % 2 * 2 - 1, math.floor(a / 4) * 2 - 1)
-        local point = camera:WorldToViewportPoint(cframe * (size / 2 * corner))
-        if point.Z <= 0.1 then
-            return self:HideCube()
-        end
-        points[a] = point
-    end
-
-    self.cube = self.cube or {}
-    local base = options.Color or color
-    local list = options.Gradient and palette(settings, base) or nil
-    for i, edge in ipairs(CUBE) do
-        local line = self.cube[i]
-        if not line then
-            line = newLine(self.holder, 4)
-            self.cube[i] = line
-        end
-        local a, b = points[edge[1]], points[edge[2]]
-        drawLine(line.frame, a, b, options.Thickness)
-        set(line.frame, "BackgroundTransparency", options.Transparency)
-        local first, second = base, base
-        if list then
-            first = sample(list, math.clamp((a.Y - rect.y) / rect.h, 0, 1))
-            second = sample(list, math.clamp((b.Y - rect.y) / rect.h, 0, 1))
-        end
-        local shaded = first ~= second
-        set(line.gradient, "Enabled", shaded)
-        set(line.frame, "BackgroundColor3", shaded and WHITE or first)
-        if shaded then
-            set(line.gradient, "Color", ColorSequence.new(first, second))
-        end
-    end
-end
-
 function Extra:Look(camera, head, options, color)
     local from = camera:WorldToViewportPoint(head.Position)
     local to = camera:WorldToViewportPoint(head.Position + head.CFrame.LookVector * options.Length)
@@ -2436,7 +2342,6 @@ end
 function Extra:Hide()
     self:HideTracer()
     set(self.arrow, "Visible", false)
-    self:HideCube()
     self:HideLook()
 end
 
@@ -2530,7 +2435,7 @@ function Group:_rebuild()
         self.Settings.Box.Fill.Gradient.Colors = false
     end
 
-    -- вид каждой надписи = общий + NameStyle / DistanceStyle / ToolStyle
+    -- вид каждой надписи = общий + NameStyle / DistanceStyle
     local text = self.Settings.Text
     local function style(override, color, size)
         local base = {
@@ -2550,7 +2455,6 @@ function Group:_rebuild()
     text._styles = {
         Name = style(text.NameStyle, text.Color, text.Size),
         Distance = style(text.DistanceStyle, text.DistanceColor, text.Size - 1),
-        Tool = style(text.ToolStyle, text.ToolColor, text.Size - 1),
     }
 
     -- каждый индикатор дополняется шаблоном; порядок: Order, затем имя
@@ -2655,9 +2559,7 @@ function Group:Clear()
     table.clear(self._targets)
 end
 
-local rayParams = nil
-
-function Group:_color(camera, target, entry, player, model, position, now)
+function Group:_color(target, entry, player)
     local settings = self.Settings
     if settings.GetColor then
         local custom = settings.GetColor(target)
@@ -2667,20 +2569,6 @@ function Group:_color(camera, target, entry, player, model, position, now)
     end
     if entry.info_.Color then
         return entry.info_.Color
-    end
-    local check = settings.VisibleCheck
-    if check.Enabled then
-        if not entry.rayAt or now >= entry.rayAt then
-            entry.rayAt = now + 0.1
-            if not rayParams then
-                rayParams = RaycastParams.new()
-                rayParams.FilterType = Enum.RaycastFilterType.Exclude
-            end
-            rayParams.FilterDescendantsInstances = { model, LocalPlayer.Character }
-            local origin = camera.CFrame.Position
-            entry.hidden = Workspace:Raycast(origin, position - origin, rayParams) ~= nil
-        end
-        return entry.hidden and check.HiddenColor or check.VisibleColor
     end
     if settings.UseTeamColor and player and player.Team then
         return player.TeamColor.Color
@@ -2717,7 +2605,7 @@ function Group:_draw(camera, target, entry, now, wanted)
     end
 
     entry.far = distance > settings.Performance.FarDistance
-    local color = self:_color(camera, target, entry, player, model, position, now)
+    local color = self:_color(target, entry, player)
 
     -- highlight не зависит от рамки на экране, лимит раздаётся в ESP:_render
     if settings.Highlight.Enabled and distance <= settings.Highlight.MaxDistance then
@@ -2758,17 +2646,6 @@ function Group:_draw(camera, target, entry, now, wanted)
         entry.extra:HideTracer()
     end
 
-    local cube = settings.Box3D
-    if cube.Enabled and distance <= cube.MaxDistance then
-        local space, extent = cframe, size
-        if root then
-            space, extent = root.CFrame * CFrame.new(0, -0.2, 0), Vector3.new(3.6, 5.6, 2.2)
-        end
-        entry.extra:Cube(camera, space, extent, rect, settings, color)
-    else
-        entry.extra:HideCube()
-    end
-
     local look = settings.LookLine
     local head = look.Enabled and humanoid and distance <= look.MaxDistance and model:FindFirstChild("Head")
     if head then
@@ -2792,18 +2669,8 @@ function Group:_draw(camera, target, entry, now, wanted)
         health = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
     end
 
-    local tool = nil
-    if settings.Text.Tool and humanoid then
-        if not entry.toolAt or now >= entry.toolAt then
-            entry.toolAt = now + 0.3
-            local held = model:FindFirstChildOfClass("Tool")
-            entry.tool = held and held.Name or false
-        end
-        tool = entry.tool or nil
-    end
-
     entry.box:Update(rect, settings, color, now)
-    entry.info:Update(rect, settings, health, name, distance, tool, color, now)
+    entry.info:Update(rect, settings, health, name, distance, color, now)
     entry.stats:Update(rect, settings, self._statKeys, target, model, humanoid, distance)
 end
 
@@ -2917,7 +2784,7 @@ function ESP:IsSuppressed()
     return self._auto == true
 end
 
--- name: "Box", "Skeleton", "Highlight", "HealthBar", "Tracer", "Arrows", "Box3D", "LookLine"
+-- name: "Box", "Skeleton", "Highlight", "HealthBar", "Tracer", "Arrows", "LookLine"
 function ESP:SetFeature(name, enabled)
     assert(type(DEFAULTS[name]) == "table" and DEFAULTS[name].Enabled ~= nil, "unknown feature")
     self:Set({ [name] = { Enabled = enabled } })

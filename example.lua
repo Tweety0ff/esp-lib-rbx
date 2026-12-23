@@ -22,8 +22,7 @@ local esp = ESP.new()
 -- esp:SetStat("Health", true)
 -- esp:Set({ Stats = { Health = { Position = "Top", Icons = { Mode = "Single" }, Number = { Enabled = true } } } })
 
--- ещё функции: esp:SetFeature("Box3D", true), esp:SetFeature("LookLine", true)
--- esp:Set({ Text = { Tool = true } })
+-- ещё функции: esp:SetFeature("LookLine", true)
 
 -- временно выключить всё и вернуть:
 -- esp:SetEnabled(false)
