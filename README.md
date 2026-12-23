@@ -137,6 +137,30 @@ esp:Set({ Stats = { Health = { Position = "MyPlace" } } })
 ```
 Индикатор удаляется так: `esp:Set({ Stats = { Ammo = false } })`.
 
+## Полная настройка надписей
+
+Общий вид задаётся в `Text`: `Font`, `Size`, `Transparency`, `UseTargetColor`,
+`Outline { Enabled, Color, Thickness, Transparency }`, `Gradient { Enabled, Colors, Rotation, Speed }`,
+`Rainbow { Enabled, Speed, Saturation }`, `Background { Enabled, Color, Transparency, Padding, Rounding }`,
+`NameFormat`, `ToolFormat`. Любое из этого можно переопределить для одной надписи в
+`NameStyle`, `DistanceStyle`, `ToolStyle` (там же `Color`, `Offset = {x, y}`).
+
+```lua
+esp:Set({ Text = { Name = true, NameStyle = {
+    Size = 15,
+    Gradient = { Enabled = true, Speed = 0.6,
+        Colors = { Color3.fromRGB(255, 90, 140), Color3.fromRGB(255, 200, 90) } },
+    Background = { Enabled = true },
+} } })
+esp:Set({ Text = { Distance = true, DistanceStyle = { Color = Color3.fromRGB(255, 220, 90) } } })
+```
+
+**Полоска здоровья:** `Side` (`"Left"`, `"Right"`, `"Bottom"`), `Width`, `Gap`, `High`, `Low`, `Transparency`,
+`Rounded`, `Smooth`, `Background { Color, Transparency }`, `Gradient { Enabled, Colors, Speed }`.
+
+**Трейсер:** `Outline`, `Gradient`. **Стрелки:** `Symbol`, `Font`, `Size`, `Color`, `Transparency`, `Outline`.
+**Цифры индикаторов:** `Number.Gradient`.
+
 ## Box3D, LookLine, Text.Tool
 
 `Box3D { Enabled, Color, Gradient, Thickness, Transparency, MaxDistance }`,

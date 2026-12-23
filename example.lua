@@ -14,6 +14,10 @@ local esp = ESP.new()
 -- дистанция [30m] снизу или сверху:
 -- esp:Set({ Text = { Distance = true, DistancePosition = "Top" } })  -- или "Bottom"
 
+-- ник с переливающимся градиентом и подложкой:
+-- esp:Set({ Text = { Name = true, NameStyle = { Background = { Enabled = true },
+--     Gradient = { Enabled = true, Speed = 0.6 } } } })
+
 -- индикаторы над игроком (подробности в README, раздел Stats):
 -- esp:SetStat("Health", true)
 -- esp:Set({ Stats = { Health = { Position = "Top", Icons = { Mode = "Single" }, Number = { Enabled = true } } } })

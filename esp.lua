@@ -76,6 +76,12 @@ local STAT_TEMPLATE = {
         Color = WHITE,
         Font = Enum.Font.GothamBold,
         Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.3 },
+        Gradient = {
+            Enabled = false,
+            Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
+            Rotation = 0,
+            Speed = 0,
+        },
     },
 
     Background = { -- подложка под индикатор
@@ -94,7 +100,7 @@ local STAT_PRESETS = {
     Top = { Anchor = { 0.5, 0 }, Pivot = { 0.5, 1 }, Offset = { 0, -4 }, Stack = "Up", Gap = 3, Avoid = "Top" },
     Bottom = { Anchor = { 0.5, 1 }, Pivot = { 0.5, 0 }, Offset = { 0, 4 }, Stack = "Down", Gap = 3, Avoid = "Bottom" },
     Left = { Anchor = { 0, 0.5 }, Pivot = { 1, 0.5 }, Offset = { -5, 0 }, Stack = "Center", Gap = 3, Avoid = "Left" },
-    Right = { Anchor = { 1, 0.5 }, Pivot = { 0, 0.5 }, Offset = { 5, 0 }, Stack = "Center", Gap = 3 },
+    Right = { Anchor = { 1, 0.5 }, Pivot = { 0, 0.5 }, Offset = { 5, 0 }, Stack = "Center", Gap = 3, Avoid = "Right" },
     TopLeft = { Anchor = { 0, 0 }, Pivot = { 1, 1 }, Offset = { -4, -4 }, Stack = "Up", Gap = 3 },
     TopRight = { Anchor = { 1, 0 }, Pivot = { 0, 1 }, Offset = { 4, -4 }, Stack = "Up", Gap = 3 },
     BottomLeft = { Anchor = { 0, 1 }, Pivot = { 1, 0 }, Offset = { -4, 4 }, Stack = "Down", Gap = 3 },
@@ -213,6 +219,13 @@ local DEFAULTS = {
         Color = false,
         Thickness = 1,
         Transparency = 0.2,
+        Outline = { Enabled = false, Color = BLACK, Thickness = 1, Transparency = 0.4 },
+        Gradient = {
+            Enabled = false,
+            Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
+            Rotation = 0,
+            Speed = 0,
+        },
     },
 
     Arrows = { -- стрелки к целям вне экрана
@@ -220,6 +233,10 @@ local DEFAULTS = {
         Color = false,
         Size = 18,
         Radius = 0.35, -- доля меньшей стороны экрана
+        Symbol = "▲",
+        Font = Enum.Font.GothamBold,
+        Transparency = 0,
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.4 },
     },
 
     ShouldShow = nil, -- function(target, model) -> bool  false прячет цель
@@ -290,6 +307,16 @@ local DEFAULTS = {
         Gap = 4,
         High = Color3.fromRGB(90, 255, 150),
         Low = Color3.fromRGB(255, 70, 90),
+        Side = "Left", -- "Left" | "Right" | "Bottom"
+        Transparency = 0,
+        Rounded = true,
+        Smooth = 0.15, -- плавность убывания, 1 = сразу
+        Background = { Color = BLACK, Transparency = 0.45 },
+        Gradient = { -- вместо High/Low
+            Enabled = false,
+            Colors = { Color3.fromRGB(255, 70, 90), Color3.fromRGB(255, 220, 90), Color3.fromRGB(90, 255, 150) },
+            Speed = 0,
+        },
     },
 
     Text = {
@@ -303,6 +330,26 @@ local DEFAULTS = {
         Size = 13,
         Color = WHITE,
         DistanceColor = Color3.fromRGB(190, 195, 210),
+        NameFormat = "%s", -- например "[%s]"
+        ToolFormat = "%s",
+
+        -- общий вид всех надписей
+        Transparency = 0,
+        UseTargetColor = false, -- красить в цвет цели (команда, видимость)
+        Outline = { Enabled = true, Color = BLACK, Thickness = 1, Transparency = 0.35 },
+        Gradient = {
+            Enabled = false,
+            Colors = { Color3.fromRGB(100, 220, 255), Color3.fromRGB(190, 110, 255) },
+            Rotation = 0,
+            Speed = 0, -- перелив, 0 = неподвижный
+        },
+        Rainbow = { Enabled = false, Speed = 0.2, Saturation = 0.7 },
+        Background = { Enabled = false, Color = BLACK, Transparency = 0.5, Padding = 4, Rounding = 4 },
+
+        -- отдельный вид каждой надписи: любое из общего, а также Color, Font, Size, Offset = { x, y }
+        NameStyle = {},
+        DistanceStyle = {},
+        ToolStyle = {},
     },
 }
 
@@ -872,10 +919,51 @@ end
 
 ---------------------------------------------------------------- health + text
 
+local function styleStroke(stroke, outline)
+    set(stroke, "Enabled", outline.Enabled)
+    set(stroke, "Color", outline.Color)
+    set(stroke, "Thickness", outline.Thickness)
+    set(stroke, "Transparency", outline.Transparency)
+end
+
+-- holder = { gradient = UIGradient }. Speed пускает перелив (пересчёт 30 раз на цикл)
+local function applyGradient(holder, options, now, rotation)
+    local list = options.Colors
+    if not options.Enabled or not list then
+        set(holder.gradient, "Enabled", false)
+        return false
+    end
+    local speed = options.Speed or 0
+    local phase = speed ~= 0 and math.floor((now * speed % 2) * 30) / 30 or 0
+    local key = tostring(phase) .. tostring(speed ~= 0)
+    for _, color in ipairs(list) do
+        key ..= tostring(color)
+    end
+    if holder.key ~= key then
+        holder.key = key
+        if speed == 0 then
+            holder.gradient.Color = colorSequence(list)
+        else
+            local points = {}
+            for i = 0, 5 do
+                points[i + 1] = ColorSequenceKeypoint.new(i / 5, sample(list, phase + i / 5))
+            end
+            holder.gradient.Color = ColorSequence.new(points)
+        end
+    end
+    set(holder.gradient, "Rotation", rotation or options.Rotation or 0)
+    set(holder.gradient, "Enabled", true)
+    return true
+end
+
+local function labelSize(style, scale)
+    return math.floor(math.max(9, style.Size * (0.8 + 0.2 * scale)) + 0.5)
+end
+
 local Info = {}
 Info.__index = Info
 
-local function newText(parent)
+local function newTag(parent)
     local label = create("TextLabel", {
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -884,95 +972,165 @@ local function newText(parent)
         Visible = false,
         Parent = parent,
     })
-    create("UIStroke", { Color = BLACK, Thickness = 1, Transparency = 0.35, Parent = label })
-    return label
+    local back = create("Frame", { BorderSizePixel = 0, ZIndex = 5, Visible = false, Parent = parent })
+    return {
+        label = label,
+        stroke = create("UIStroke", { Parent = label }),
+        gradient = create("UIGradient", { Enabled = false, Parent = label }),
+        back = back,
+        corner = create("UICorner", { Parent = back }),
+    }
+end
+
+local function hideTag(tag)
+    set(tag.label, "Visible", false)
+    set(tag.back, "Visible", false)
+end
+
+local function drawTag(tag, style, text, targetColor, scale, x, y, now)
+    local label = tag.label
+    local size = labelSize(style, scale)
+    x, y = x + style.Offset[1], y + style.Offset[2]
+
+    local color = style.UseTargetColor and targetColor or style.Color
+    local shaded = false
+    local rainbow = style.Rainbow
+    if rainbow.Enabled then
+        color = Color3.fromHSV((now * rainbow.Speed) % 1, rainbow.Saturation, 1)
+        set(tag.gradient, "Enabled", false)
+    else
+        shaded = applyGradient(tag, style.Gradient, now)
+    end
+
+    set(label, "Visible", true)
+    set(label, "Font", style.Font)
+    set(label, "TextSize", size)
+    set(label, "TextColor3", shaded and WHITE or color)
+    set(label, "TextTransparency", style.Transparency)
+    set(label, "Text", text)
+    styleStroke(tag.stroke, style.Outline)
+
+    -- ширина по тексту, чтобы градиент и подложка совпадали с надписью
+    local bounds = label.TextBounds
+    local width = bounds and bounds.X > 0 and math.ceil(bounds.X)
+        or math.ceil((utf8.len(text) or #text) * size * 0.58) + 2
+    place(label, x, y, width, size + 2)
+
+    local back = style.Background
+    set(tag.back, "Visible", back.Enabled)
+    if back.Enabled then
+        local pad = back.Padding
+        place(tag.back, x - math.floor(width / 2) - pad, y - 1, width + pad * 2, size + 4)
+        set(tag.back, "BackgroundColor3", back.Color)
+        set(tag.back, "BackgroundTransparency", back.Transparency)
+        if tag.rounding ~= back.Rounding then
+            tag.rounding = back.Rounding
+            tag.corner.CornerRadius = UDim.new(0, back.Rounding)
+        end
+    end
 end
 
 function Info.new(parent)
     local holder = create("Folder", { Name = "Info", Parent = parent })
-    local back = create("Frame", {
-        BackgroundColor3 = BLACK,
-        BackgroundTransparency = 0.45,
-        BorderSizePixel = 0,
-        ZIndex = 5,
-        Visible = false,
-        Parent = holder,
-    })
-    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = back })
+    local back = create("Frame", { BorderSizePixel = 0, ZIndex = 5, Visible = false, Parent = holder })
+    local backCorner = create("UICorner", { Parent = back })
     local bar = create("Frame", { BorderSizePixel = 0, ZIndex = 6, Parent = back })
-    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = bar })
 
     return setmetatable({
         holder = holder,
         back = back,
+        backCorner = backCorner,
         bar = bar,
-        name = newText(holder),
-        distance = newText(holder),
-        tool = newText(holder),
+        barCorner = create("UICorner", { Parent = bar }),
+        barGradient = { gradient = create("UIGradient", { Enabled = false, Parent = bar }) },
+        name = newTag(holder),
+        distance = newTag(holder),
+        tool = newTag(holder),
     }, Info)
 end
 
-local function drawText(label, style, text, color, size, x, y)
-    set(label, "Visible", true)
-    set(label, "Font", style.Font)
-    set(label, "TextSize", size)
-    set(label, "TextColor3", color)
-    set(label, "Text", text)
-    place(label, x, y, 300, size + 2)
+-- полоска здоровья; возвращает, сколько места она заняла снизу
+function Info:_bar(rect, settings, health, scale, now)
+    local bar = settings.HealthBar
+    local vertical = bar.Side ~= "Bottom"
+    local visible = bar.Enabled and health ~= nil and (vertical and rect.h or rect.w) >= 16
+    set(self.back, "Visible", visible)
+    if not visible then
+        return 0
+    end
+
+    local width = math.max(2, math.floor(bar.Width * scale + 0.5))
+    local gap = math.max(2, math.floor(bar.Gap * scale + 0.5))
+    local smooth = math.clamp(bar.Smooth, 0.01, 1)
+    self.shown = self.shown and self.shown + (health - self.shown) * smooth or health
+
+    if self.rounded ~= bar.Rounded then
+        self.rounded = bar.Rounded
+        local radius = UDim.new(bar.Rounded and 1 or 0, 0)
+        self.backCorner.CornerRadius = radius
+        self.barCorner.CornerRadius = radius
+    end
+    set(self.back, "BackgroundColor3", bar.Background.Color)
+    set(self.back, "BackgroundTransparency", bar.Background.Transparency)
+
+    if vertical then
+        local x = bar.Side == "Right" and (rect.x + rect.w + gap - 1) or (rect.x - gap - width - 1)
+        place(self.back, x, rect.y - 1, width + 2, rect.h + 2)
+        local filled = math.floor(rect.h * self.shown + 0.5)
+        place(self.bar, 1, 1 + rect.h - filled, width, filled)
+    else
+        place(self.back, rect.x - 1, rect.y + rect.h + gap - 1, rect.w + 2, width + 2)
+        place(self.bar, 1, 1, math.floor(rect.w * self.shown + 0.5), width)
+    end
+
+    local shaded = applyGradient(self.barGradient, bar.Gradient, now, vertical and -90 or 0)
+    set(self.bar, "BackgroundColor3", shaded and WHITE or bar.Low:Lerp(bar.High, self.shown))
+    set(self.bar, "BackgroundTransparency", bar.Transparency)
+    return vertical and 0 or width + gap + 1
 end
 
 -- health: 0..1 или nil, если у цели нет здоровья
-function Info:Update(rect, settings, health, name, distance, tool)
+function Info:Update(rect, settings, health, name, distance, tool, color, now)
     local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
-
-    local bar = settings.HealthBar
-    set(self.back, "Visible", bar.Enabled and health ~= nil and rect.h >= 16)
-    if self.back.Visible then
-        local width = math.max(2, math.floor(bar.Width * scale + 0.5))
-        local gap = math.max(2, math.floor(bar.Gap * scale + 0.5))
-        -- плавное убывание
-        self.shown = self.shown and self.shown + (health - self.shown) * 0.15 or health
-        place(self.back, rect.x - gap - width - 1, rect.y - 1, width + 2, rect.h + 2)
-        local filled = math.floor(rect.h * self.shown + 0.5)
-        place(self.bar, 1, 1 + rect.h - filled, width, filled)
-        set(self.bar, "BackgroundColor3", bar.Low:Lerp(bar.High, self.shown))
-    end
+    local under = self:_bar(rect, settings, health, scale, now)
 
     local text = settings.Text
-    local size = math.floor(math.max(10, text.Size * (0.8 + 0.2 * scale)) + 0.5)
+    local styles = text._styles
     local center = rect.x + math.floor(rect.w / 2)
 
     -- дистанция над игроком занимает строку у бокса, имя поднимается выше
     local above = text.Distance and text.DistancePosition == "Top"
+    local distanceSize = labelSize(styles.Distance, scale)
     if text.Name and name then
-        local lift = above and (size + 1) or 0
-        drawText(self.name, text, name, text.Color, size, center, rect.y - size - 6 - lift)
+        local lift = above and (distanceSize + 2) or 0
+        local y = rect.y - labelSize(styles.Name, scale) - 6 - lift
+        drawTag(self.name, styles.Name, string.format(text.NameFormat, name), color, scale, center, y, now)
     else
-        set(self.name, "Visible", false)
+        hideTag(self.name)
     end
-    local below = rect.y + rect.h + 4
+    local below = rect.y + rect.h + 4 + under
     if text.Distance then
         local value = string.format(text.DistanceFormat, math.floor(distance))
-        local y = above and (rect.y - size - 5) or below
-        drawText(self.distance, text, value, text.DistanceColor, size - 1, center, y)
+        local y = above and (rect.y - distanceSize - 6) or below
+        drawTag(self.distance, styles.Distance, value, color, scale, center, y, now)
         if not above then
-            below += size + 1
+            below += distanceSize + 2
         end
     else
-        set(self.distance, "Visible", false)
+        hideTag(self.distance)
     end
     if text.Tool and tool then
-        drawText(self.tool, text, tool, text.ToolColor, size - 1, center, below)
+        drawTag(self.tool, styles.Tool, string.format(text.ToolFormat, tool), color, scale, center, below, now)
     else
-        set(self.tool, "Visible", false)
+        hideTag(self.tool)
     end
 end
 
 function Info:Hide()
     set(self.back, "Visible", false)
-    set(self.name, "Visible", false)
-    set(self.distance, "Visible", false)
-    set(self.tool, "Visible", false)
+    hideTag(self.name)
+    hideTag(self.distance)
+    hideTag(self.tool)
 end
 
 function Info:Destroy()
@@ -1189,23 +1347,29 @@ end
 -- сколько места занимают имя, дистанция, предмет и полоска здоровья
 local function reserved(settings, rect)
     local text = settings.Text
+    local styles = text._styles
     local scale = math.clamp(rect.w / settings.Scaling.FullSize, 0, 1)
-    local size = math.floor(math.max(10, text.Size * (0.8 + 0.2 * scale)) + 0.5)
-    local top = text.Name and (size + 4) or 0
+    local top = text.Name and (labelSize(styles.Name, scale) + 4) or 0
     local bottom = 0
     if text.Distance then
+        local height = labelSize(styles.Distance, scale) + 2
         if text.DistancePosition == "Top" then
-            top += size + 1
+            top += height
         else
-            bottom += size + 1
+            bottom += height
         end
     end
     if text.Tool then
-        bottom += size + 1
+        bottom += labelSize(styles.Tool, scale) + 2
     end
     local bar = settings.HealthBar
-    local left = bar.Enabled and (bar.Width + bar.Gap + 3) or 0
-    return top, bottom, left
+    local side = bar.Enabled and (bar.Width + bar.Gap + 3) or 0
+    local left = bar.Side == "Left" and side or 0
+    local right = bar.Side == "Right" and side or 0
+    if bar.Side == "Bottom" then
+        bottom += side
+    end
+    return top, bottom, left, right
 end
 
 local Stats = {}
@@ -1232,6 +1396,7 @@ local function newState(holder)
         corner = create("UICorner", { Parent = plate }),
         number = number,
         numberStroke = create("UIStroke", { Parent = number }),
+        numberGradient = { gradient = create("UIGradient", { Enabled = false, Parent = number }) },
         icons = {},
     }
 end
@@ -1268,13 +1433,6 @@ end
 
 function Stats:Destroy()
     self.holder:Destroy()
-end
-
-local function styleStroke(stroke, outline)
-    set(stroke, "Enabled", outline.Enabled)
-    set(stroke, "Color", outline.Color)
-    set(stroke, "Thickness", outline.Thickness)
-    set(stroke, "Transparency", outline.Transparency)
 end
 
 -- резкая граница на доле f: слева цвет a, справа b (так делается половинка)
@@ -1543,7 +1701,8 @@ function Stats:_render(item, x, y)
         place(label, math.floor(x + pad + item.numX), math.floor(y + pad + item.numY), item.numW, item.numH)
         set(label, "Font", nm.Font)
         set(label, "TextSize", item.numSize)
-        set(label, "TextColor3", nm.Color)
+        local shaded = applyGradient(state.numberGradient, nm.Gradient, os.clock())
+        set(label, "TextColor3", shaded and WHITE or nm.Color)
         set(label, "Text", item.text)
         styleStroke(state.numberStroke, nm.Outline)
     end
@@ -1578,7 +1737,7 @@ function Stats:Update(rect, settings, keys, target, model, humanoid, distance)
         return
     end
 
-    local top, bottom, left = reserved(settings, rect)
+    local top, bottom, left, right = reserved(settings, rect)
     for name, list in pairs(groups) do
         local preset = settings.StatPresets[name] or settings.StatPresets.Top
         local anchor, pivot, offset = preset.Anchor, preset.Pivot or { 0.5, 0.5 }, preset.Offset or { 0, 0 }
@@ -1592,6 +1751,8 @@ function Stats:Update(rect, settings, keys, target, model, humanoid, distance)
             ay += bottom
         elseif preset.Avoid == "Left" then
             ax -= left
+        elseif preset.Avoid == "Right" then
+            ax += right
         end
 
         local stack = preset.Stack or "Center"
@@ -2126,16 +2287,27 @@ function Extra.new(parent)
     local arrow = create("TextLabel", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         BackgroundTransparency = 1,
-        Text = "▲",
         ZIndex = 9,
         Visible = false,
         Parent = holder,
     })
-    create("UIStroke", { Color = BLACK, Thickness = 1, Transparency = 0.4, Parent = arrow })
-    return setmetatable({ holder = holder, line = newDot(holder, 2), arrow = arrow }, Extra)
+    local line = newDot(holder, 2)
+    return setmetatable({
+        holder = holder,
+        line = line,
+        lineBack = newDot(holder, 1),
+        lineGradient = { gradient = create("UIGradient", { Enabled = false, Parent = line }) },
+        arrow = arrow,
+        arrowStroke = create("UIStroke", { Parent = arrow }),
+    }, Extra)
 end
 
-function Extra:Tracer(camera, rect, options, color)
+function Extra:HideTracer()
+    set(self.line, "Visible", false)
+    set(self.lineBack, "Visible", false)
+end
+
+function Extra:Tracer(camera, rect, options, color, now)
     local view = camera.ViewportSize
     local y = view.Y
     if options.Origin == "Center" then
@@ -2146,8 +2318,17 @@ function Extra:Tracer(camera, rect, options, color)
     local from = { X = view.X / 2, Y = y }
     local to = { X = rect.x + rect.w / 2, Y = rect.y + rect.h }
     drawLine(self.line, from, to, options.Thickness)
-    set(self.line, "BackgroundColor3", options.Color or color)
+    local shaded = applyGradient(self.lineGradient, options.Gradient, now)
+    set(self.line, "BackgroundColor3", shaded and WHITE or options.Color or color)
     set(self.line, "BackgroundTransparency", options.Transparency)
+    local outline = options.Outline
+    if outline.Enabled then
+        drawLine(self.lineBack, from, to, options.Thickness + outline.Thickness * 2)
+        set(self.lineBack, "BackgroundColor3", outline.Color)
+        set(self.lineBack, "BackgroundTransparency", outline.Transparency)
+    else
+        set(self.lineBack, "Visible", false)
+    end
 end
 
 -- стрелка к цели, которой нет на экране
@@ -2162,6 +2343,10 @@ function Extra:Arrow(camera, position, options, color)
     local angle = math.atan2(-relative.Y, relative.X)
     local radius = math.min(view.X, view.Y) * options.Radius
     set(self.arrow, "Visible", true)
+    set(self.arrow, "Text", options.Symbol)
+    set(self.arrow, "Font", options.Font)
+    set(self.arrow, "TextTransparency", options.Transparency)
+    styleStroke(self.arrowStroke, options.Outline)
     set(self.arrow, "TextSize", options.Size)
     set(self.arrow, "TextColor3", options.Color or color)
     set(self.arrow, "Rotation", math.deg(angle) + 90)
@@ -2249,7 +2434,7 @@ function Extra:HideLook()
 end
 
 function Extra:Hide()
-    set(self.line, "Visible", false)
+    self:HideTracer()
     set(self.arrow, "Visible", false)
     self:HideCube()
     self:HideLook()
@@ -2344,6 +2529,29 @@ function Group:_rebuild()
         self.Settings.Box.Gradient.Colors = false
         self.Settings.Box.Fill.Gradient.Colors = false
     end
+
+    -- вид каждой надписи = общий + NameStyle / DistanceStyle / ToolStyle
+    local text = self.Settings.Text
+    local function style(override, color, size)
+        local base = {
+            Font = text.Font,
+            Size = size,
+            Color = color,
+            Offset = { 0, 0 },
+            Transparency = text.Transparency,
+            UseTargetColor = text.UseTargetColor,
+            Outline = text.Outline,
+            Gradient = text.Gradient,
+            Rainbow = text.Rainbow,
+            Background = text.Background,
+        }
+        return merge(clone(base), override)
+    end
+    text._styles = {
+        Name = style(text.NameStyle, text.Color, text.Size),
+        Distance = style(text.DistanceStyle, text.DistanceColor, text.Size - 1),
+        Tool = style(text.ToolStyle, text.ToolColor, text.Size - 1),
+    }
 
     -- каждый индикатор дополняется шаблоном; порядок: Order, затем имя
     local stats = self.Settings.Stats
@@ -2545,9 +2753,9 @@ function Group:_draw(camera, target, entry, now, wanted)
     rect = smoothRect(entry, rect, settings.Box.Smooth, now)
     set(entry.extra.arrow, "Visible", false)
     if settings.Tracer.Enabled then
-        entry.extra:Tracer(camera, rect, settings.Tracer, color)
+        entry.extra:Tracer(camera, rect, settings.Tracer, color, now)
     else
-        set(entry.extra.line, "Visible", false)
+        entry.extra:HideTracer()
     end
 
     local cube = settings.Box3D
@@ -2595,7 +2803,7 @@ function Group:_draw(camera, target, entry, now, wanted)
     end
 
     entry.box:Update(rect, settings, color, now)
-    entry.info:Update(rect, settings, health, name, distance, tool)
+    entry.info:Update(rect, settings, health, name, distance, tool, color, now)
     entry.stats:Update(rect, settings, self._statKeys, target, model, humanoid, distance)
 end
 
