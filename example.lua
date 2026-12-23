@@ -11,6 +11,9 @@ local esp = ESP.new()
 -- отключение по условию (по умолчанию выключено), своё условие в Check:
 -- esp:Set({ AutoHide = { Enabled = true, Check = function() return false end } })
 
+-- дистанция [30m] снизу или сверху:
+-- esp:Set({ Text = { Distance = true, DistancePosition = "Top" } })  -- или "Bottom"
+
 -- индикаторы над игроком (подробности в README, раздел Stats):
 -- esp:SetStat("Health", true)
 -- esp:Set({ Stats = { Health = { Position = "Top", Icons = { Mode = "Single" }, Number = { Enabled = true } } } })

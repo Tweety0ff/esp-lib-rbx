@@ -184,6 +184,11 @@ esp:Set({ Box = { Fill = { Gradient = {
 
 ## Text
 
-`Name`, `Distance`, `DistanceFormat`, `Font`, `Size`, `Color`, `DistanceColor`
+`Name`, `Distance`, `DistancePosition` (`"Bottom"` / `"Top"`), `DistanceFormat` (по умолчанию `[30m]`),
+`Font`, `Size`, `Color`, `DistanceColor`
+
+```lua
+esp:Set({ Text = { Distance = true, DistancePosition = "Top" } })  -- [30m] над игроком
+```
 
 Если скругление в `"Corners"` не растёт, увеличьте и `CornerLength`: радиус не больше 80% длины уголка.

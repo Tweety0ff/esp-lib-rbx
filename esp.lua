@@ -297,7 +297,8 @@ local DEFAULTS = {
         Distance = false,
         Tool = false, -- предмет в руке
         ToolColor = Color3.fromRGB(255, 215, 120),
-        DistanceFormat = "%d m",
+        DistancePosition = "Bottom", -- "Bottom" снизу | "Top" над игроком (под именем)
+        DistanceFormat = "[%dm]", -- [30m]; "%d m" даст 30 m
         Font = Enum.Font.GothamMedium,
         Size = 13,
         Color = WHITE,
@@ -941,16 +942,22 @@ function Info:Update(rect, settings, health, name, distance, tool)
     local size = math.floor(math.max(10, text.Size * (0.8 + 0.2 * scale)) + 0.5)
     local center = rect.x + math.floor(rect.w / 2)
 
+    -- дистанция над игроком занимает строку у бокса, имя поднимается выше
+    local above = text.Distance and text.DistancePosition == "Top"
     if text.Name and name then
-        drawText(self.name, text, name, text.Color, size, center, rect.y - size - 6)
+        local lift = above and (size + 1) or 0
+        drawText(self.name, text, name, text.Color, size, center, rect.y - size - 6 - lift)
     else
         set(self.name, "Visible", false)
     end
     local below = rect.y + rect.h + 4
     if text.Distance then
         local value = string.format(text.DistanceFormat, math.floor(distance))
-        drawText(self.distance, text, value, text.DistanceColor, size - 1, center, below)
-        below += size + 1
+        local y = above and (rect.y - size - 5) or below
+        drawText(self.distance, text, value, text.DistanceColor, size - 1, center, y)
+        if not above then
+            below += size + 1
+        end
     else
         set(self.distance, "Visible", false)
     end
@@ -1187,7 +1194,11 @@ local function reserved(settings, rect)
     local top = text.Name and (size + 4) or 0
     local bottom = 0
     if text.Distance then
-        bottom += size + 1
+        if text.DistancePosition == "Top" then
+            top += size + 1
+        else
+            bottom += size + 1
+        end
     end
     if text.Tool then
         bottom += size + 1
