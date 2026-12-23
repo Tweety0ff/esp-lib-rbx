@@ -115,6 +115,12 @@ local DEFAULTS = {
     MaxDistance = 2000,
     GetColor = nil, -- function(target) -> Color3?  свой цвет для цели
 
+    -- чтобы вдали бокс не превращался в кружок
+    Scaling = {
+        FullSize = 60, -- ширина бокса (px), с которой эффекты в полную силу
+        SimpleBelow = 30, -- уже этой ширины: тонкий цельный бокс без свечения
+    },
+
     Box = {
         Enabled = true,
         Style = "Corners", -- "Full" (обычный) | "Corners" (4 уголка) | "Dots" (точки по углам)
